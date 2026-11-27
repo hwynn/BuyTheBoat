@@ -85,6 +85,9 @@ public partial class ExpenseFormPanel : UserControl
     /// <summary>[CALC] Whether this form's own Advanced mode checkbox is on — a view preference, not part of what gets saved.</summary>
     public bool IsAdvancedMode => AdvancedModeCheckBox.IsChecked == true;
 
+    /// <summary>[CALC] Whether the plan Save proposes may start saving before the expense's start date; on unless the user unticks it in Advanced mode.</summary>
+    public bool AllowsSavingBeforeStart => SaveEarlyCheckBox.IsChecked == true;
+
     public ExpenseFormPanel()
     {
         InitializeComponent();
@@ -92,7 +95,11 @@ public partial class ExpenseFormPanel : UserControl
         // Subscribed once, ever, not per-load — RuleEditor is one long-lived
         // instance, not a fresh control each time.
         RuleEditor.ResultChanged += (_, _) => MarkDirtyIfNotSuppressed();
-        _statusTimer.Tick += (_, _) => UpdateStatusIndicator();
+        _statusTimer.Tick += (_, _) =>
+        {
+            UpdateStatusIndicator();
+            UpdateSaveEarlyUi();
+        };
 
         foreach (var box in new[] { SourceTextBox, DescriptionTextBox, PriorityTextBox, NotesTextBox })
         {
@@ -424,6 +431,7 @@ public partial class ExpenseFormPanel : UserControl
         OwedEstimateNoteText.IsVisible = false;
         PayoffReadoutText.Text = string.Empty;
         StopEndDatePicker.SelectedDate = DateTime.Today.AddYears(3);
+        SaveEarlyCheckBox.IsChecked = true;
         PopulateAccounts(selectedAccountId);
     }
 
@@ -452,6 +460,7 @@ public partial class ExpenseFormPanel : UserControl
     private void UpdateSummary()
     {
         UpdateStatusIndicator();
+        UpdateSaveEarlyUi();
 
         var typed = TryBuildPattern();
 
@@ -643,7 +652,7 @@ public partial class ExpenseFormPanel : UserControl
 
         try
         {
-            return AllocationPlanProposer.Propose(pattern, otherPatterns, DateOnly.FromDateTime(DateTime.Today));
+            return AllocationPlanProposer.Propose(pattern, otherPatterns, DateOnly.FromDateTime(DateTime.Today), allowLeadIn: AllowsSavingBeforeStart);
         }
         catch (ArgumentException)
         {
@@ -897,8 +906,58 @@ public partial class ExpenseFormPanel : UserControl
     /// [UI] Shows or hides the advanced schedule fields; a view preference, so it doesn't mark the form dirty.
     /// Undecided: the wording for when Repeats? stops mattering, and whether a single-occurrence rule needs a different preview.
     /// </summary>
-    private void OnAdvancedModeChanged(object? sender, RoutedEventArgs e) =>
+    private void OnAdvancedModeChanged(object? sender, RoutedEventArgs e)
+    {
         RuleEditor.SetAdvancedMode(AdvancedModeCheckBox.IsChecked == true);
+        UpdateSaveEarlyUi();
+    }
+
+    /// <summary>[UI] Marks the form dirty and rewords the note under "Let me start saving before the start date" when it's ticked or unticked.</summary>
+    private void OnSaveEarlyChanged(object? sender, RoutedEventArgs e)
+    {
+        MarkDirtyIfNotSuppressed();
+        UpdateSaveEarlyUi();
+    }
+
+    /// <summary>
+    /// [UI] Shows "Let me start saving before the start date" for a new expense in Advanced mode, with a note giving the date saving can start from.
+    /// Ticked, that's the earliest date AllocationPlanProposer.WithLeadIn allows; unticked, it's the start date the user entered.
+    /// </summary>
+    private void UpdateSaveEarlyUi()
+    {
+        if (!_initialized)
+        {
+            return;
+        }
+
+        SaveEarlyPanel.IsVisible = _isNew && IsAdvancedMode && ExpenseRadioButton.IsChecked == true;
+        if (!SaveEarlyPanel.IsVisible)
+        {
+            return;
+        }
+
+        // No date to give until the schedule fields make a valid expense.
+        if (TryBuildPattern() is not { } typed)
+        {
+            SaveEarlyText.Text = AllowsSavingBeforeStart
+                ? "You can start saving for this before its start date."
+                : "You can only start saving for this from the start date you entered.";
+            return;
+        }
+
+        var asOf = RequestForecast?.Invoke().AsOfDate ?? DateOnly.FromDateTime(DateTime.Today);
+        var enteredStart = typed.DatePattern.ActiveStart;
+        if (!AllowsSavingBeforeStart)
+        {
+            SaveEarlyText.Text = $"You can only start saving for this from the start date you entered, {enteredStart:MMM d, yyyy}.";
+            return;
+        }
+
+        var earliest = AllocationPlanProposer.WithLeadIn(typed, asOf).DatePattern.ActiveStart;
+        SaveEarlyText.Text = earliest < enteredStart
+            ? $"You can start saving for this from {earliest:MMM d, yyyy}, before its start date of {enteredStart:MMM d, yyyy}."
+            : $"This already starts by {asOf:MMM d, yyyy}, so saving can start right away.";
+    }
 
     /// <summary>[UI] Relabels the amount, shows or hides the skippable question, and refreshes the "This looks like a:" label for the chosen direction.</summary>
     private void UpdateDirectionDependentUi()
@@ -906,6 +965,7 @@ public partial class ExpenseFormPanel : UserControl
         AmountLabel.Text = ExpenseRadioButton.IsChecked == true ? "Amount owed" : "Amount received";
         UpdateSkippableVisibility();
         UpdateCharacterizationText();
+        UpdateSaveEarlyUi();
     }
 
     /// <summary>[UI] The skippable question only means something for money going OUT, so it disappears for income entirely.</summary>

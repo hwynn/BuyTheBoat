@@ -159,6 +159,14 @@
 
                 <local:RecurrenceRuleEditor x:Name="RuleEditor" Margin="0,0,0,10"/>
 
+                <!-- Advanced mode, new expenses only: whether the plan Save proposes may start saving before the start date entered above (a lead-in, AllocationPlanProposer.WithLeadIn).
+                     UpdateSaveEarlyUi fills in the date and shows or hides the panel. -->
+                <StackPanel x:Name="SaveEarlyPanel" Margin="0,0,0,10" IsVisible="False">
+                    <CheckBox x:Name="SaveEarlyCheckBox" IsChecked="True" Content="Let me start saving before the start date"
+                              IsCheckedChanged="OnSaveEarlyChanged" AutomationProperties.AutomationId="SaveEarlyCheckBox"/>
+                    <TextBlock x:Name="SaveEarlyText" FontStyle="Italic" Foreground="Gray" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                </StackPanel>
+
                 <!-- Continuity note: a break-off or restructure creates a new FinanceId, so this says whether the pattern continues from, or is continued by, another one.
                      Both hidden by default; UpdateContinuityNote shows whichever apply. -->
                 <TextBlock x:Name="PredecessorNoteText" Margin="0,0,0,4" FontStyle="Italic" Foreground="Gray" FontSize="11" TextWrapping="Wrap" IsVisible="False"/>

@@ -65,6 +65,7 @@ public static class AllocationPlanProposer
     /// Null leaves it uncapped, and a transfer's immediate single contribution is never capped.
     /// It compares one cycle's contribution against the window's tightest free point, not a full cumulative solve.
     /// </param>
+    /// <param name="allowLeadIn">Whether saving may start before the expense's own start date (WithLeadIn); false keeps the plan from starting before the start the user entered.</param>
     public static ProposedAllocationPlan Propose(
         FinancialPattern outflow,
         IReadOnlyList<FinancialPattern> allPatterns,
@@ -72,7 +73,8 @@ public static class AllocationPlanProposer
         bool spreadEvenlyWithNoIncome = true,
         decimal carriedOverJarBalance = 0m,
         decimal? startingEarmarkCeiling = null,
-        decimal? ongoingRateCeiling = null)
+        decimal? ongoingRateCeiling = null,
+        bool allowLeadIn = true)
     {
         if (outflow.Amount >= 0m)
         {
@@ -81,7 +83,7 @@ public static class AllocationPlanProposer
                 nameof(outflow));
         }
 
-        var preparedOutflow = WithLeadIn(outflow, asOfDate);
+        var preparedOutflow = allowLeadIn ? WithLeadIn(outflow, asOfDate) : outflow;
 
         // The plan starts where the expense becomes active, never earlier (3.11.2.a2): the as-of date, or the lead-in when that's later.
         var planStart = PlanStartFor(preparedOutflow, asOfDate);

@@ -1838,7 +1838,7 @@ public partial class MainWindow : Window
                 if (plan is null)
                 {
                     // A suggested starting earmark opens in the form as an unsaved edit, so it's saved only if the user saves the plan.
-                    if (AutoCreateAllocationPlan(pattern, accountId) is { } suggestedStart)
+                    if (AutoCreateAllocationPlan(pattern, accountId, ExpenseForm.AllowsSavingBeforeStart) is { } suggestedStart)
                     {
                         suggestedOverrides = new Dictionary<string, object?>(suggestedOverrides ?? new Dictionary<string, object?>())
                         {
@@ -1887,6 +1887,12 @@ public partial class MainWindow : Window
             return false; // user cancelled — nothing saved; the form keeps the user's edits and the Expense tab stays as-is
         }
 
+        // The save already moved to the Earmark or Forecast tab (inside Run above); coming back to Bills & Paychecks should show its List, not the cleared form.
+        if (BillsListTab.Parent is TabControl billsSubTabs)
+        {
+            billsSubTabs.SelectedItem = BillsListTab;
+        }
+
         // Filled from a Spreadsheet draft: the saved pattern replaces that draft row.
         if (draftId is { } savedDraftId)
         {
@@ -1900,7 +1906,7 @@ public partial class MainWindow : Window
             // Skipping planning leaves out the suggested starting earmark; the first bill shows as short until the user covers it.
             if (isNew)
             {
-                AutoCreateAllocationPlan(pattern, accountId);
+                AutoCreateAllocationPlan(pattern, accountId, ExpenseForm.AllowsSavingBeforeStart);
             }
 
             // Recompute the forecast before switching to it, so the Forecast tab reflects the just-saved edit rather than the pre-save snapshot.
@@ -2292,9 +2298,10 @@ public partial class MainWindow : Window
     /// </summary>
     /// <param name="pattern">The newly-created expense to propose an allocation plan for.</param>
     /// <param name="accountId">Which account the expense is filed under — scopes the income scan.</param>
-    private ManualEarmark? AutoCreateAllocationPlan(FinancialPattern pattern, int accountId)
+    /// <param name="allowLeadIn">The bill form's "Let me start saving before the start date" checkbox; false keeps the plan from starting before the expense's own start.</param>
+    private ManualEarmark? AutoCreateAllocationPlan(FinancialPattern pattern, int accountId, bool allowLeadIn)
     {
-        if (ProposeAllocationPlanFor(pattern, accountId, CurrentAsOfDate()) is not { } proposal)
+        if (ProposeAllocationPlanFor(pattern, accountId, CurrentAsOfDate(), allowLeadIn) is not { } proposal)
         {
             return null;
         }
@@ -2313,7 +2320,8 @@ public partial class MainWindow : Window
     /// <param name="pattern">The expense to propose a plan for.</param>
     /// <param name="accountId">Which account the expense is filed under.</param>
     /// <param name="asOf">The date the proposal is paced from — today for a live expense, or the goal's own future start so the plan fits its span without the proposer having to stretch it.</param>
-    private ProposedAllocationPlan? ProposeAllocationPlanFor(FinancialPattern pattern, int accountId, DateOnly asOf)
+    /// <param name="allowLeadIn">Whether saving may start before the expense's own start date (AllocationPlanProposer.WithLeadIn).</param>
+    private ProposedAllocationPlan? ProposeAllocationPlanFor(FinancialPattern pattern, int accountId, DateOnly asOf, bool allowLeadIn = true)
     {
         if (pattern.Amount >= 0m)
         {
@@ -2323,13 +2331,15 @@ public partial class MainWindow : Window
         var room = ForecastOmitting(new HashSet<int> { pattern.FinanceId });
         var roomPage = room.Accounts.FirstOrDefault(account => account.AccountId == accountId)?.Page ?? room.PrimaryAccountPage;
         // Measured from where the plan will start (the as-of date, or a later lead-in), since that's where its starting earmark is dated.
-        var planStart = AllocationPlanProposer.PlanStartFor(AllocationPlanProposer.WithLeadIn(pattern, asOf), asOf);
+        var prepared = allowLeadIn ? AllocationPlanProposer.WithLeadIn(pattern, asOf) : pattern;
+        var planStart = AllocationPlanProposer.PlanStartFor(prepared, asOf);
         var startingCeiling = AffordabilityCeiling.ForStartingEarmark(roomPage, pattern, planStart, ChangeKind.Implicit);
         var rateCeiling = AffordabilityCeiling.For(roomPage, pattern, planStart, ChangeKind.Implicit);
         return AllocationPlanProposer.Propose(
             pattern, _financialPatterns.GetByAccountExcludingTransferPatterns(accountId), asOf,
             startingEarmarkCeiling: startingCeiling,
-            ongoingRateCeiling: rateCeiling);
+            ongoingRateCeiling: rateCeiling,
+            allowLeadIn: allowLeadIn);
     }
 
     /// <summary>

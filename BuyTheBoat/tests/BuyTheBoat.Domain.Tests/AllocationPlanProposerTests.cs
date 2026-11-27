@@ -521,6 +521,24 @@ public class AllocationPlanProposerTests
     }
 
     [Fact]
+    public void With_lead_ins_turned_off_the_plan_starts_on_the_bills_own_start()
+    {
+        // Paydays every two weeks from Jan 3; the bill starts Feb 1 with no lead-in, so the jar opens Feb 1 and the first payday after it is Feb 14.
+        var income = BiweeklyIncome(2000m, new DateOnly(2025, 1, 3), new DateOnly(2027, 1, 1));
+        var bill = MonthlyBill(-300m, 1, new DateOnly(2025, 2, 1), new DateOnly(2025, 8, 1));
+
+        var result = AllocationPlanProposer.Propose(bill, [bill, income], AsOf, allowLeadIn: false);
+
+        result.Outflow.DatePattern.ToOptions().ActiveFrom.ShouldBeNull();
+        result.Plan.DatePattern.ActiveStart.ShouldBe(new DateOnly(2025, 2, 1));
+        result.Plan.DatePattern.GetOccurrences()[0].ShouldBe(new DateOnly(2025, 2, 14));
+
+        // The Feb 1 bill lands before the first payday, so a starting earmark on Feb 1 covers it.
+        result.StartingEarmark.ShouldNotBeNull();
+        result.StartingEarmark!.Date.ShouldBe(new DateOnly(2025, 2, 1));
+    }
+
+    [Fact]
     public void A_paced_plan_never_starts_before_its_bills_lead_in()
     {
         // Paydays every two weeks from Jan 3; the bill's lead-in is Jan 4, so the plan's first payday is Jan 17 and its jar opens Jan 4.
