@@ -65,7 +65,7 @@ public sealed class FinancialPatternRow(FinancialPattern pattern, string account
     public decimal Amount => Pattern.Amount;
     public bool Mandatory => Pattern.Mandatory;
     public int Priority => Pattern.Priority;
-    public string Repeats => Pattern.DatePattern.ToRruleString();
+    public string Repeats => RepeatsText.Describe(Pattern.DatePattern);
 }
 
 /// <summary>
@@ -92,7 +92,7 @@ public sealed class EarMarkPatternRow(EarMarkPattern pattern, FinancialPattern? 
     public decimal Amount => RunningTogether.Sum(plan => plan.Amount);
     public decimal StartingAllocation => RunningTogether.Sum(plan => plan.StartingAllocation);
     public string Repeats => RunningTogether.Count == 1
-        ? Pattern.DatePattern.ToRruleString()
+        ? RepeatsText.Describe(Pattern.DatePattern)
         : $"{RunningTogether.Count} plans at once";
 }
 
@@ -107,7 +107,7 @@ public sealed class AutomaticBillEarmarkRow(FinancialPattern bill)
     public string Goal => $"{(string.IsNullOrWhiteSpace(Bill.Description) ? Bill.Source : Bill.Description)} (Automatic)";
     public decimal Amount => Bill.Amount;
     public decimal StartingAllocation => 0m;
-    public string Repeats => Bill.DatePattern.ToRruleString();
+    public string Repeats => RepeatsText.Describe(Bill.DatePattern);
 }
 
 /// <summary>One forecast row under its display date, used only by the spreadsheet export's Timeline sheet; the on-screen overview uses MonthRow and DayCellRow.</summary>
@@ -769,7 +769,7 @@ public sealed class TransferRow(Transfer transfer, string fromName, string toNam
     public string From { get; } = fromName;
     public string To { get; } = toName;
     public decimal Amount => Transfer.Amount;
-    public string Repeats => Transfer.DatePattern.ToRruleString();
+    public string Repeats => RepeatsText.Describe(Transfer.DatePattern);
 }
 
 /// <summary>One entry in the overview's account filter; a null AccountId is "All accounts".</summary>

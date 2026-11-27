@@ -656,12 +656,10 @@
                                       AutoGenerateColumns="False" IsReadOnly="True" GridLinesVisibility="All"
                                       AutomationProperties.AutomationId="FinancialPatternsGrid">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Finance ID" Binding="{Binding FinanceId}" Width="80"/>
                                     <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="160"/>
                                     <DataGridTextColumn Header="Description" Binding="{Binding Description}" Width="200"/>
                                     <DataGridTextColumn Header="Account" Binding="{Binding Account}" Width="120"/>
-                                    <DataGridTextColumn Header="Amount" Binding="{Binding Amount, StringFormat={}{0:N2}}" Width="110"/>
-                                    <DataGridTextColumn Header="Mandatory" Binding="{Binding Mandatory}" Width="80"/>
+                                    <DataGridTextColumn Header="Amount" Binding="{Binding Amount, StringFormat={}{0:N2}}" Width="90"/>
                                     <DataGridTextColumn Header="Priority" Binding="{Binding Priority}" Width="70"/>
                                     <DataGridTextColumn Header="Repeats" Binding="{Binding Repeats}" Width="*"/>
                                 </DataGrid.Columns>
