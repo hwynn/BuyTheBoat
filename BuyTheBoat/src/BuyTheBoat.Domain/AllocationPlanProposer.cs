@@ -16,7 +16,7 @@ public sealed record ProposedAllocationPlan(FinancialPattern Outflow, EarMarkPat
 ///
 /// Shape A (exactly one income stream): contributions land on each payday, sized so the plan's total over the window equals the bill's total over it.
 /// If the first bill occurrence lands before the first payday contribution, a starting earmark covers it (branch B).
-/// Shape C (no income, or more than one stream): a repeating expense reserves its full amount each cycle, starting from the as-of date, so no starting earmark is needed.
+/// Shape C (no income, or more than one stream): a repeating expense reserves its full amount each cycle, starting from the plan start (PlanStartFor), so no starting earmark is needed.
 /// A single-occurrence expense spreads its amount evenly over the remaining time instead, so a large, far-off amount isn't locked up all at once.
 /// A transfer's withdrawal (spreadEvenlyWithNoIncome: false) reserves its amount immediately instead.
 ///
@@ -52,7 +52,7 @@ public static class AllocationPlanProposer
     /// </summary>
     /// <param name="outflow">The new bill, goal, or transfer leg needing a plan.</param>
     /// <param name="allPatterns">Every other pattern, to look for a single clear income stream to pace against.</param>
-    /// <param name="asOfDate">Today, or the forecast's as-of date — where the plan starts contributing from.</param>
+    /// <param name="asOfDate">Today, or the forecast's as-of date — the plan starts here, or at the expense's lead-in when that's later (PlanStartFor).</param>
     /// <param name="spreadEvenlyWithNoIncome">Whether a single-occurrence expense with no clear income spreads evenly over the remaining time (the default) or reserves the full amount at once; pass false for a transfer's withdrawal.</param>
     /// <param name="carriedOverJarBalance">
     /// What an existing jar already holds, when this proposal replaces a plan with real history; it becomes the plan's StartingAllocation.
@@ -81,36 +81,69 @@ public static class AllocationPlanProposer
                 nameof(outflow));
         }
 
-        // Moves the expense's active span back to the as-of date when it starts in the future, so a plan that starts saving today fits inside it.
-        // Its occurrences are untouched.
-        var preparedOutflow = outflow.DatePattern.ActiveStart > asOfDate
-            ? outflow.WithActiveFrom(asOfDate)
-            : outflow;
+        var preparedOutflow = WithLeadIn(outflow, asOfDate);
+
+        // The plan starts where the expense becomes active, never earlier (3.11.2.a2): the as-of date, or the lead-in when that's later.
+        var planStart = PlanStartFor(preparedOutflow, asOfDate);
 
         var billAmount = Math.Abs(preparedOutflow.Amount);
         var billUntil = preparedOutflow.DatePattern.Until;
 
-        var incomePatterns = ActiveIncomeStreams(allPatterns, asOfDate, billUntil);
+        var incomePatterns = ActiveIncomeStreams(allPatterns, planStart, billUntil);
 
         if (incomePatterns.Count == 1)
         {
             var income = incomePatterns[0];
             var planUntil = income.DatePattern.Until < billUntil ? income.DatePattern.Until : billUntil;
-            var paydayCount = income.DatePattern.GetOccurrences(asOfDate, planUntil).Count;
-            var billOccurrenceCount = preparedOutflow.DatePattern.GetOccurrences(asOfDate, planUntil).Count;
+            var paydayCount = income.DatePattern.GetOccurrences(planStart, planUntil).Count;
+            var billOccurrenceCount = preparedOutflow.DatePattern.GetOccurrences(planStart, planUntil).Count;
 
             if (paydayCount > 0 && billOccurrenceCount > 0)
             {
                 return WithStartingAllocation(
-                    ProposePaced(preparedOutflow, income, billAmount, planUntil, paydayCount, billOccurrenceCount, asOfDate, startingEarmarkCeiling, ongoingRateCeiling),
+                    ProposePaced(preparedOutflow, income, billAmount, planUntil, paydayCount, billOccurrenceCount, planStart, startingEarmarkCeiling, ongoingRateCeiling),
                     carriedOverJarBalance);
             }
         }
 
         return WithStartingAllocation(
-            ProposeFrontLoaded(preparedOutflow, billAmount, billUntil, asOfDate, spreadEvenlyWithNoIncome, ongoingRateCeiling),
+            ProposeFrontLoaded(preparedOutflow, billAmount, billUntil, planStart, spreadEvenlyWithNoIncome, ongoingRateCeiling),
             carriedOverJarBalance);
     }
+
+    /// <summary>
+    /// [CALC] Gives an expense that starts after the as-of date a lead-in, so its plan can save toward the first occurrence; an expense already active by then comes back unchanged.
+    /// A repeating bill's lead-in reaches back at most one cycle (the gap between its first two occurrences), so saving for the first occurrence goes at the same pace as the rest.
+    /// A single-occurrence expense, like a one-time goal, gets a lead-in all the way back to the as-of date, so there's time to save up for it.
+    /// Occurrences are untouched.
+    /// </summary>
+    /// <param name="outflow">The expense about to get a plan.</param>
+    /// <param name="asOfDate">The forecast's as-of date; no lead-in reaches earlier than this.</param>
+    public static FinancialPattern WithLeadIn(FinancialPattern outflow, DateOnly asOfDate)
+    {
+        var activeStart = outflow.DatePattern.ActiveStart;
+        if (activeStart <= asOfDate)
+        {
+            return outflow;
+        }
+
+        var firstTwo = outflow.DatePattern.GetOccurrences(activeStart, outflow.DatePattern.Until).Take(2).ToList();
+        var leadIn = firstTwo.Count == 2
+            ? Later(asOfDate, firstTwo[0].AddDays(firstTwo[0].DayNumber - firstTwo[1].DayNumber))
+            : asOfDate;
+
+        // The typed start can already sit before the first occurrence; a lead-in never moves it later.
+        return leadIn < activeStart ? outflow.WithActiveFrom(leadIn) : outflow;
+    }
+
+    /// <summary>[CALC] The date a new plan for this expense starts saving from: the as-of date, or the expense's own start when that's later.</summary>
+    /// <param name="preparedOutflow">The expense, with any lead-in already given by WithLeadIn.</param>
+    /// <param name="asOfDate">The forecast's as-of date.</param>
+    public static DateOnly PlanStartFor(FinancialPattern preparedOutflow, DateOnly asOfDate) =>
+        Later(asOfDate, preparedOutflow.DatePattern.ActiveStart);
+
+    /// <summary>[CALC] The later of two dates.</summary>
+    private static DateOnly Later(DateOnly a, DateOnly b) => a > b ? a : b;
 
     /// <summary>
     /// [CALC] Holds a per-cycle contribution under an affordability ceiling: returns the ceiling when the rate exceeds a positive one, otherwise the rate.
@@ -310,7 +343,7 @@ public static class AllocationPlanProposer
     /// The shortfall then shows the full unfunded amount.
     /// </summary>
     /// <remarks>
-    /// The plan is a plain Count = 1 rule at the expense's Until with Amount = 0, and ActiveFrom stretches it back to today, so no special empty-plan type is needed.
+    /// The plan is a plain Count = 1 rule at the expense's Until with Amount = 0, and ActiveFrom stretches it back to where the expense becomes active (PlanStartFor), so no special empty-plan type is needed.
     /// Its single $0 earmark event at Until is the accepted cost of keeping it plain.
     /// </remarks>
     /// <param name="outflow">The expense to give an empty plan.</param>
@@ -324,10 +357,8 @@ public static class AllocationPlanProposer
                 nameof(outflow));
         }
 
-        // Moves the expense's active span back to today when it starts in the future, as Propose does, so its jar is visible now.
-        var preparedOutflow = outflow.DatePattern.ActiveStart > asOfDate
-            ? outflow.WithActiveFrom(asOfDate)
-            : outflow;
+        var preparedOutflow = WithLeadIn(outflow, asOfDate);
+        var jarStart = PlanStartFor(preparedOutflow, asOfDate);
 
         var planStart = preparedOutflow.DatePattern.Until;
 
@@ -338,8 +369,8 @@ public static class AllocationPlanProposer
             Frequency = RecurrenceFrequency.Yearly,
             DtStart = planStart,
             Count = 1,
-            // Stretches the plan back to today so the jar exists now, only when its one day is in the future (ActiveFrom must be on or before Start).
-            ActiveFrom = planStart > asOfDate ? asOfDate : null,
+            // Stretches the plan back to where the expense becomes active, so the jar exists from then, only when its one day is later (ActiveFrom must be on or before Start).
+            ActiveFrom = planStart > jarStart ? jarStart : null,
         });
 
         var plan = EarMarkPattern.Create(
@@ -391,7 +422,7 @@ public static class AllocationPlanProposer
     /// <param name="planUntil">When the plan stops — the earlier of the income's and the bill's own end.</param>
     /// <param name="paydayCount">How many paydays fall in the window.</param>
     /// <param name="billOccurrenceCount">How many bill occurrences fall in the window.</param>
-    /// <param name="asOfDate">Today, or the forecast's as-of date.</param>
+    /// <param name="asOfDate">The plan start (PlanStartFor): the as-of date, or the expense's lead-in when that's later.</param>
     /// <param name="startingEarmarkCeiling">Cap for the front-load earmark, passed through to MaybeStartingEarmark; null leaves it uncapped.</param>
     /// <param name="ongoingRateCeiling">Cap for the per-payday contribution; when the paced rate would exceed it the plan is held to it and knowingly underfunds. Null leaves it uncapped.</param>
     private static ProposedAllocationPlan ProposePaced(
@@ -429,13 +460,13 @@ public static class AllocationPlanProposer
     }
 
     /// <summary>
-    /// [CALC] Shape C: reserves the full amount each bill cycle, starting at the as-of date.
+    /// [CALC] Shape C: reserves the full amount each bill cycle, starting at the plan start.
     /// A single-occurrence expense instead spreads its amount or reserves it at once, per <paramref name="spreadEvenlyWithNoIncome"/>.
     /// </summary>
     /// <param name="outflow">The expense being funded.</param>
     /// <param name="billAmount">The expense's amount, per occurrence.</param>
     /// <param name="billUntil">The expense's end date.</param>
-    /// <param name="asOfDate">Today, or the forecast's as-of date.</param>
+    /// <param name="asOfDate">The plan start (PlanStartFor): the as-of date, or the expense's lead-in when that's later.</param>
     /// <param name="spreadEvenlyWithNoIncome">For a single-occurrence expense: whether to spread the amount evenly over the remaining time, or reserve it all at once.</param>
     /// <param name="ongoingRateCeiling">Cap for each contribution of a repeating expense or a spread goal; a transfer's immediate single contribution is never capped, and null leaves it uncapped.</param>
     private static ProposedAllocationPlan ProposeFrontLoaded(
@@ -477,7 +508,7 @@ public static class AllocationPlanProposer
             },
             outflow);
 
-        // The first contribution is on the as-of date, so no starting earmark is needed.
+        // The first contribution is on the plan start, where the jar opens, so no starting earmark is needed.
         return new ProposedAllocationPlan(outflow, plan, null);
     }
 
@@ -552,7 +583,7 @@ public static class AllocationPlanProposer
     /// <param name="outflow">The expense being funded.</param>
     /// <param name="plan">The proposed plan.</param>
     /// <param name="billAmount">The expense's amount, to cover.</param>
-    /// <param name="asOfDate">Today, or the forecast's as-of date — where the starting earmark is dated.</param>
+    /// <param name="asOfDate">The plan start (PlanStartFor) — where the starting earmark is dated.</param>
     /// <param name="ceiling">The most that can be front-loaded on asOfDate; null leaves the full amount uncapped.</param>
     private static ManualEarmark? MaybeStartingEarmark(
         FinancialPattern outflow,

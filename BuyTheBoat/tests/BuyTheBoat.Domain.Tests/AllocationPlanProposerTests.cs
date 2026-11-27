@@ -135,15 +135,14 @@ public class AllocationPlanProposerTests
 
         var result = AllocationPlanProposer.Propose(bill, [bill, income], AsOf);
 
-        var expectedPaydays = income.DatePattern.GetOccurrences(AsOf, bill.DatePattern.Until);
+        // The bill's one-cycle lead-in starts Jan 4, so the plan's paydays start with Jan 17.
+        var leadIn = new DateOnly(2025, 1, 4);
+        var expectedPaydays = income.DatePattern.GetOccurrences(leadIn, bill.DatePattern.Until);
         result.Plan.DatePattern.GetOccurrences().ShouldBe(expectedPaydays);
 
-        // The jar still reads as alive from AsOf onward (so a starting
-        // earmark, or the Summary chart's own "since when" reading, isn't
-        // stranded before the plan's own first real contribution) even
-        // though the first payday itself falls two days later.
-        result.Plan.DatePattern.DtStart.ShouldBe(new DateOnly(2025, 1, 3));
-        result.Plan.DatePattern.ActiveStart.ShouldBe(AsOf);
+        // The jar reads as alive from the lead-in, before the first payday, so a starting earmark has a day to sit on.
+        result.Plan.DatePattern.DtStart.ShouldBe(new DateOnly(2025, 1, 17));
+        result.Plan.DatePattern.ActiveStart.ShouldBe(leadIn);
     }
 
     [Fact]
@@ -202,7 +201,7 @@ public class AllocationPlanProposerTests
     public void No_income_front_loads_the_full_amount_on_the_bills_cadence()
     {
         // No income at all: the plan reserves the full amount every cycle,
-        // starting at the as-of date so the first contribution front-loads.
+        // starting at the bill's one-cycle lead-in (Jan 4) so the first contribution comes before the Feb 1 bill.
         // No divide-by-zero, no starting earmark.
         var bill = MonthlyBill(-500m, 1, new DateOnly(2025, 2, 1), new DateOnly(2025, 6, 1));
 
@@ -211,7 +210,7 @@ public class AllocationPlanProposerTests
         result.Plan.Amount.ShouldBe(-500m);
         result.Plan.DatePattern.Frequency.ShouldBe(RecurrenceFrequency.Monthly);
         result.StartingEarmark.ShouldBeNull();
-        result.Plan.DatePattern.GetOccurrences(AsOf, result.Plan.DatePattern.Until)[0].ShouldBe(AsOf);
+        result.Plan.DatePattern.GetOccurrences(AsOf, result.Plan.DatePattern.Until)[0].ShouldBe(new DateOnly(2025, 1, 4));
     }
 
     [Fact]
@@ -454,17 +453,85 @@ public class AllocationPlanProposerTests
     }
 
     [Fact]
-    public void A_future_dated_outflow_is_returned_stretched_back_to_the_as_of_date()
+    public void A_future_dated_monthly_bill_gets_a_lead_in_of_one_cycle()
     {
-        // The bill's first occurrence (Feb 1) is after the as-of date, so its plan
-        // begins accumulating before it — the returned outflow carries an ActiveFrom
-        // at the as-of date so the plan fits. Occurrences are untouched.
+        // First occurrence Feb 1, then Mar 1: one cycle back from Feb 1 is Jan 4, after the as-of date.
         var bill = MonthlyBill(-300m, 1, new DateOnly(2025, 2, 1), new DateOnly(2025, 8, 1));
 
         var result = AllocationPlanProposer.Propose(bill, [bill], AsOf);
 
-        result.Outflow.DatePattern.ToOptions().ActiveFrom.ShouldBe(AsOf);
+        result.Outflow.DatePattern.ToOptions().ActiveFrom.ShouldBe(new DateOnly(2025, 1, 4));
         result.Outflow.DatePattern.GetOccurrences().ShouldBe(bill.DatePattern.GetOccurrences());
+        result.Plan.DatePattern.ActiveStart.ShouldBe(new DateOnly(2025, 1, 4));
+    }
+
+    [Fact]
+    public void A_far_off_biweekly_bill_gets_a_lead_in_of_two_weeks_not_back_to_the_as_of_date()
+    {
+        var bill = FinancialPattern.Create(new FinancialPatternOptions
+        {
+            FinanceId = 1,
+            Source = "bill1",
+            Amount = -50m,
+            DatePattern = RecurrenceRule.Create(new RecurrenceRuleOptions
+            {
+                Frequency = RecurrenceFrequency.Weekly,
+                Interval = 2,
+                DtStart = new DateOnly(2025, 3, 3),
+                Until = new DateOnly(2025, 9, 1),
+            }),
+        });
+
+        var result = AllocationPlanProposer.Propose(bill, [bill], AsOf);
+
+        result.Outflow.DatePattern.ActiveStart.ShouldBe(new DateOnly(2025, 2, 17));
+        result.Plan.DatePattern.ActiveStart.ShouldBe(new DateOnly(2025, 2, 17));
+    }
+
+    [Fact]
+    public void A_monthly_bill_less_than_a_cycle_away_gets_a_lead_in_back_to_the_as_of_date()
+    {
+        var bill = MonthlyBill(-300m, 15, new DateOnly(2025, 1, 15), new DateOnly(2025, 8, 15));
+
+        var result = AllocationPlanProposer.Propose(bill, [bill], AsOf);
+
+        result.Outflow.DatePattern.ActiveStart.ShouldBe(AsOf);
+    }
+
+    [Fact]
+    public void A_far_off_one_time_goal_gets_a_lead_in_back_to_the_as_of_date()
+    {
+        var goal = FinancialPattern.Create(new FinancialPatternOptions
+        {
+            FinanceId = 1,
+            Source = "vacation",
+            Amount = -1200m,
+            DatePattern = RecurrenceRule.Create(new RecurrenceRuleOptions
+            {
+                Frequency = RecurrenceFrequency.Yearly,
+                DtStart = new DateOnly(2025, 12, 1),
+                Count = 1,
+            }),
+        });
+
+        var result = AllocationPlanProposer.Propose(goal, [goal], AsOf);
+
+        result.Outflow.DatePattern.ActiveStart.ShouldBe(AsOf);
+        result.Plan.DatePattern.ActiveStart.ShouldBe(AsOf);
+    }
+
+    [Fact]
+    public void A_paced_plan_never_starts_before_its_bills_lead_in()
+    {
+        // Paydays every two weeks from Jan 3; the bill's lead-in is Jan 4, so the plan's first payday is Jan 17 and its jar opens Jan 4.
+        var income = BiweeklyIncome(2000m, new DateOnly(2025, 1, 3), new DateOnly(2027, 1, 1));
+        var bill = MonthlyBill(-300m, 1, new DateOnly(2025, 2, 1), new DateOnly(2025, 8, 1));
+
+        var result = AllocationPlanProposer.Propose(bill, [bill, income], AsOf);
+
+        result.Plan.DatePattern.ActiveStart.ShouldBeGreaterThanOrEqualTo(result.Outflow.DatePattern.ActiveStart);
+        result.Plan.DatePattern.ActiveStart.ShouldBe(new DateOnly(2025, 1, 4));
+        result.Plan.DatePattern.GetOccurrences()[0].ShouldBe(new DateOnly(2025, 1, 17));
     }
 
     [Fact]
@@ -499,17 +566,16 @@ public class AllocationPlanProposerTests
     }
 
     [Fact]
-    public void An_empty_plan_for_a_future_dated_outflow_stretches_both_the_outflow_and_the_jar_back_to_today()
+    public void An_empty_plan_for_a_future_dated_outflow_opens_its_jar_at_the_outflows_lead_in()
     {
-        // The bill starts Feb 1, after the as-of date, so both the outflow's span
-        // and the empty jar reach back to today — the jar is visible now even
-        // though nothing is being reserved.
+        // The bill starts Feb 1, after the as-of date, so it gets a one-cycle lead-in (Jan 4),
+        // and the empty jar opens there too.
         var bill = MonthlyBill(-300m, 1, new DateOnly(2025, 2, 1), new DateOnly(2025, 8, 1));
 
         var result = AllocationPlanProposer.ProposeEmpty(bill, AsOf);
 
-        result.Outflow.DatePattern.ToOptions().ActiveFrom.ShouldBe(AsOf);
-        result.Plan.DatePattern.ActiveStart.ShouldBe(AsOf);
+        result.Outflow.DatePattern.ToOptions().ActiveFrom.ShouldBe(new DateOnly(2025, 1, 4));
+        result.Plan.DatePattern.ActiveStart.ShouldBe(new DateOnly(2025, 1, 4));
     }
 
     [Fact]

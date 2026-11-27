@@ -464,24 +464,27 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// [STEP] Picks up the forecast dates entered last time, since the Forecast tab's settings carry across launches.
+    /// [STEP] Starts the Forecast tab at today, keeping the horizon entered last time when it's still ahead of today.
     /// If there's something to show, it forecasts right away, as the Forecast tab does on launch.
     /// </summary>
     private void LoadSavedBalance()
     {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        AsOfDatePicker.SelectedDate = DateTime.Today;
+
         var saved = _currentBalance.GetCurrent();
         if (saved is null)
         {
-            AsOfDatePicker.SelectedDate = DateTime.Today;
             HorizonEndDatePicker.SelectedDate = DateTime.Today.AddMonths(3);
             return;
         }
 
-        AsOfDatePicker.SelectedDate = saved.AsOfDate.ToDateTime(TimeOnly.MinValue);
-        HorizonEndDatePicker.SelectedDate = saved.HorizonEndDate.ToDateTime(TimeOnly.MinValue);
+        // A horizon that's already past (an old export, a long gap between launches) falls back to the usual three months out.
+        var horizonEnd = saved.HorizonEndDate > today ? saved.HorizonEndDate : today.AddMonths(3);
+        HorizonEndDatePicker.SelectedDate = horizonEnd.ToDateTime(TimeOnly.MinValue);
 
         // Balance and cushion come from the accounts themselves now (the engine reads them per account), so nothing else to pass here.
-        RefreshForecast(saved.AsOfDate, saved.HorizonEndDate);
+        RefreshForecast(today, horizonEnd);
     }
 
     /// <summary>[CALC] Fallback account id for the rare case a pattern's own stored account id can't be resolved — picking the first account beats erroring out.</summary>
@@ -2319,8 +2322,10 @@ public partial class MainWindow : Window
 
         var room = ForecastOmitting(new HashSet<int> { pattern.FinanceId });
         var roomPage = room.Accounts.FirstOrDefault(account => account.AccountId == accountId)?.Page ?? room.PrimaryAccountPage;
-        var startingCeiling = AffordabilityCeiling.ForStartingEarmark(roomPage, pattern, asOf, ChangeKind.Implicit);
-        var rateCeiling = AffordabilityCeiling.For(roomPage, pattern, asOf, ChangeKind.Implicit);
+        // Measured from where the plan will start (the as-of date, or a later lead-in), since that's where its starting earmark is dated.
+        var planStart = AllocationPlanProposer.PlanStartFor(AllocationPlanProposer.WithLeadIn(pattern, asOf), asOf);
+        var startingCeiling = AffordabilityCeiling.ForStartingEarmark(roomPage, pattern, planStart, ChangeKind.Implicit);
+        var rateCeiling = AffordabilityCeiling.For(roomPage, pattern, planStart, ChangeKind.Implicit);
         return AllocationPlanProposer.Propose(
             pattern, _financialPatterns.GetByAccountExcludingTransferPatterns(accountId), asOf,
             startingEarmarkCeiling: startingCeiling,
