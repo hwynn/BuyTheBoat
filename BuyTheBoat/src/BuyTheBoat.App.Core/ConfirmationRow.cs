@@ -82,6 +82,9 @@ public static class ConfirmationRowIds
     /// <summary>The "[bill] occurs N more times" notice when a boundary moved outward and grew a plan.</summary>
     public const string BoundaryExtension = "boundary-extension";
     public const string ChainBoundary = "chain-boundary";
+
+    /// <summary>When an edit moves a bill or paycheck's end date earlier and later segments exist: remove them all (option 0, the default) or keep them all (option 1).</summary>
+    public const string EndEarlier = "end-earlier";
     public const string Cascade = "cascade";
 
     /// <summary>For a rate change to a lone plan that's already saving: split it at today (option 0, the default, keeping what's set aside) or recalculate the whole plan; Earmark form only.</summary>

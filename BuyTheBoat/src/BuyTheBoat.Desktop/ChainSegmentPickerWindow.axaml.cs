@@ -8,7 +8,7 @@ namespace BuyTheBoat.App;
 
 /// <summary>
 /// Lets the user pick which segment of a bill or paycheck's break-off chain to open for editing, instead of always the current one.
-/// Shown only when a chain has more than one segment; the current segment (per BreakOffFactory.FindCurrentSegment) is shown in bold.
+/// Shown only when a chain has more than one segment; the current segment, the one in effect on the as-of date (BreakOffFactory.FindTodaysSegment), is shown in bold.
 /// Closes with true once a segment is picked.
 /// </summary>
 public partial class ChainSegmentPickerWindow : Window
@@ -33,11 +33,11 @@ public partial class ChainSegmentPickerWindow : Window
         InitializeComponent();
     }
 
-    public ChainSegmentPickerWindow(IReadOnlyList<FinancialPattern> segments)
+    public ChainSegmentPickerWindow(IReadOnlyList<FinancialPattern> segments, DateOnly today)
     {
         InitializeComponent();
 
-        var current = BreakOffFactory.FindCurrentSegment(segments[0], segments);
+        var current = BreakOffFactory.FindTodaysSegment(segments[0], segments, today);
 
         var rows = segments
             .OrderBy(segment => segment.DatePattern.ActiveStart) // oldest first

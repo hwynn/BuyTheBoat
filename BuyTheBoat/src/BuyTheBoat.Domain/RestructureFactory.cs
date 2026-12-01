@@ -122,7 +122,7 @@ public static class RestructureFactory
     }
 
     /// <summary>
-    /// [CALC] Finds the current plan among several sharing one finance id, the way BreakOffFactory.FindCurrentSegment does for bills and goals; a break-off uses it to offer alternative plan shapes.
+    /// [CALC] Finds the current plan among several sharing one finance id, the way BreakOffFactory.FindLatestSegment does for bills and goals; a break-off uses it to offer alternative plan shapes.
     /// Null when the list is empty or the plans run at the same time, since then no single plan is current.
     /// </summary>
     /// <param name="plans">Every EarMarkPattern sharing one finance_id.</param>

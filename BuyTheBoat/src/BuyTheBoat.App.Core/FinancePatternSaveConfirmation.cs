@@ -195,6 +195,14 @@ public sealed class FinancePatternSaveConfirmation
     // Does this edit touch a chain neighbor's boundary, and can its Amount or shape change cascade forward? Both come from DetermineChainConditionsIfApplicable, and either, both, or neither can hold.
     // EarmarkPatternSaveConfirmation has the plan-chain versions.
     private bool TouchesChainBoundary { get; set; }
+
+    /// <summary>
+    /// Does this edit move the end date earlier on a segment that has later segments? Moving the end date earlier is always a deliberate ending, so it breaks the chain and asks whether to remove the later segments, in place of the stay-linked question for the end date.
+    /// </summary>
+    private bool EndsEarlier { get; set; }
+
+    /// <summary>The user's answer to the end-earlier question: remove every later segment (the default, also when no popup asked) or keep them all; only meaningful when EndsEarlier.</summary>
+    private bool UserChoseRemoveFutureOccurrences { get; set; } = true;
     private bool ChangeCanCascade { get; set; }
 
     /// <summary>
@@ -380,7 +388,7 @@ public sealed class FinancePatternSaveConfirmation
 
         // The edit changes recorded history, a neighboring chain segment, or the pattern's name: always the user's own work.
         var editTouchesRecordedHistoryOrChain =
-            IsChangeCritical || TouchesChainBoundary || ChangeCanCascade
+            IsChangeCritical || TouchesChainBoundary || EndsEarlier || ChangeCanCascade
             || TrivialFieldsCanCascade || !string.IsNullOrEmpty(SourceChangeWarning);
 
         // The save combines, splits, re-paces, or grows a plan the user made their own.
@@ -403,6 +411,7 @@ public sealed class FinancePatternSaveConfirmation
 
             ChosenPlanShape = outcome.ChosenPlanShape;
             UserChoseStayLinked = ChoseStayLinked(outcome);
+            UserChoseRemoveFutureOccurrences = Chosen(outcome, ConfirmationRowIds.EndEarlier) != 1;
             UserChoseCascadeForward = ChoseCascadeForward(outcome);
             UserChoseCascadeTrivialFields = ChoseCascadeTrivialFields(outcome);
             UserChoseToRepaceBills = ChoseToRepaceBills(outcome);
@@ -603,7 +612,8 @@ public sealed class FinancePatternSaveConfirmation
 
         // Editing a segment that has a later segment is saved in place, even when it reaches past history: the user opens the earliest segment to change, and the change flows forward (PerformSave and PerformImplicitEarmarkChanges also check hasSuccessor).
         // Only a Critical edit of the current segment breaks off from today; its typed Start and Until never land on the chain, so the boundary question is skipped for it.
-        TouchesChainBoundary = (!IsChangeCritical || hasSuccessor) && ((startChanged && hasPredecessor) || (untilChanged && hasSuccessor));
+        EndsEarlier = hasSuccessor && _proposedPattern.DatePattern.Until < saved.DatePattern.Until;
+        TouchesChainBoundary = (!IsChangeCritical || hasSuccessor) && ((startChanged && hasPredecessor) || (untilChanged && hasSuccessor && !EndsEarlier));
         ChangeCanCascade = (_amountChanged || _recurrenceShapeChanged) && hasSuccessor;
         TrivialFieldsCanCascade = trivialFieldsChanged && hasSuccessor;
 
@@ -1164,6 +1174,9 @@ public sealed class FinancePatternSaveConfirmation
             ConcerningPlanNotice = _concerningPlanNotice,
             BoundaryExtensionAnnouncement = DescribeBoundaryExtensionAnnouncement(),
             StayLinkedWarning = TouchesChainBoundary ? DescribeChainStayLinkedConsequence() : "",
+            EndEarlierNoun = EndsEarlier ? (_proposedPattern.Amount < 0m ? "expense" : "paycheck") : "",
+            RemoveFutureConsequence = EndsEarlier ? DescribeRemoveFutureConsequence() : "",
+            KeepFutureConsequence = EndsEarlier ? DescribeKeepFutureConsequence() : "",
             LetItBreakWarning = TouchesChainBoundary ? DescribeChainLetItBreakConsequence() : "",
             CascadeDescription = ChangeCanCascade ? DescribeChainCascadeConsequence() : "",
             TrivialFieldsCascadeDescription = TrivialFieldsCanCascade ? DescribeChainTrivialFieldsCascadeConsequence() : "",
@@ -1183,6 +1196,23 @@ public sealed class FinancePatternSaveConfirmation
             Description = BuildDescription(),
             Rows = ConfirmationRowBuilder.BuildRows(inputs),
         };
+    }
+
+    /// <summary>[CALC] What "Yes, remove the future occurrences" means, for the end-earlier question: the bill or paycheck stops after the new end date.</summary>
+    private string DescribeRemoveFutureConsequence()
+    {
+        var name = string.IsNullOrWhiteSpace(_proposedPattern.Description) ? _proposedPattern.Source : _proposedPattern.Description;
+        return $"{name} will not appear after {_proposedPattern.DatePattern.Until:MMM d, yyyy}.";
+    }
+
+    /// <summary>[CALC] What keeping the later segments means, for the end-earlier question: the bill or paycheck comes back when the next later segment starts.</summary>
+    private string DescribeKeepFutureConsequence()
+    {
+        var noun = _proposedPattern.Amount < 0m ? "expense" : "paycheck";
+        var resumes = _chainContext?.OtherPatterns
+            .Where(pattern => pattern.DatePattern.ActiveStart > _chainContext.Saved.DatePattern.ActiveStart)
+            .Min(pattern => (DateOnly?)pattern.DatePattern.ActiveStart);
+        return resumes is { } date ? $"This {noun} will resume around {date:MMM d, yyyy}." : "";
     }
 
     /// <summary>
@@ -1608,7 +1638,7 @@ public sealed class FinancePatternSaveConfirmation
     /// </summary>
     private void PerformChainChangesIfApplicable()
     {
-        if (_chainContext is not { } context || (!TouchesChainBoundary && !ChangeCanCascade && !TrivialFieldsCanCascade))
+        if (_chainContext is not { } context || (!TouchesChainBoundary && !EndsEarlier && !ChangeCanCascade && !TrivialFieldsCanCascade))
         {
             return;
         }
@@ -1644,7 +1674,8 @@ public sealed class FinancePatternSaveConfirmation
                 }
             }
 
-            if (context.Saved.DatePattern.Until != _proposedPattern.DatePattern.Until && successors.Count > 0)
+            // An earlier end date is handled by the end-earlier answer below, never by stretching the next segment back.
+            if (context.Saved.DatePattern.Until != _proposedPattern.DatePattern.Until && successors.Count > 0 && !EndsEarlier)
             {
                 var result = BreakOffFactory.ExtendUntil(_proposedPattern, successors, _proposedPattern.DatePattern.Until);
                 foreach (var absorbed in result.Absorbed)
@@ -1658,6 +1689,12 @@ public sealed class FinancePatternSaveConfirmation
                     extendedSuccessor = adjusted; // stretched backward to stay contiguous — its plan grows to match
                 }
             }
+        }
+
+        // Removing the future occurrences deletes every later segment, with its plans and manual earmarks.
+        if (EndsEarlier && UserChoseRemoveFutureOccurrences)
+        {
+            toDelete.AddRange(successors.Select(pattern => pattern.FinanceId));
         }
 
         // Breaking the chain leaves nothing to cascade onto, so the popup hides this question then; UserChoseStayLinked defaults to true, so an amount-only edit still cascades.

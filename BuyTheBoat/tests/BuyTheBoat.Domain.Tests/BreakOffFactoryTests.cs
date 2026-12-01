@@ -875,12 +875,12 @@ public class BreakOffFactoryTests
         }));
     }
 
-    // FindCurrentSegment — the free lookup Source-reuse already gives us:
+    // FindLatestSegment — the free lookup Source-reuse already gives us:
     // finding which segment of a bill is live, so an edit
     // started from a stale row can find the one it should actually target.
 
     [Fact]
-    public void FindCurrentSegment_on_a_broken_off_predecessor_returns_its_successor()
+    public void FindLatestSegment_on_a_broken_off_predecessor_returns_its_successor()
     {
         var rent = MonthlyBill(-1_600m, 1, new DateOnly(2025, 1, 1), new DateOnly(2026, 1, 1));
         var cutDate = new DateOnly(2025, 7, 1);
@@ -897,13 +897,13 @@ public class BreakOffFactoryTests
         });
         var allPatterns = new[] { brokenOff.Predecessor, brokenOff.Successor };
 
-        var current = BreakOffFactory.FindCurrentSegment(brokenOff.Predecessor, allPatterns);
+        var current = BreakOffFactory.FindLatestSegment(brokenOff.Predecessor, allPatterns);
 
         current.FinanceId.ShouldBe(brokenOff.Successor.FinanceId);
     }
 
     [Fact]
-    public void FindCurrentSegment_on_the_successor_itself_returns_itself()
+    public void FindLatestSegment_on_the_successor_itself_returns_itself()
     {
         var rent = MonthlyBill(-1_600m, 1, new DateOnly(2025, 1, 1), new DateOnly(2026, 1, 1));
         var cutDate = new DateOnly(2025, 7, 1);
@@ -920,13 +920,13 @@ public class BreakOffFactoryTests
         });
         var allPatterns = new[] { brokenOff.Predecessor, brokenOff.Successor };
 
-        var current = BreakOffFactory.FindCurrentSegment(brokenOff.Successor, allPatterns);
+        var current = BreakOffFactory.FindLatestSegment(brokenOff.Successor, allPatterns);
 
         current.FinanceId.ShouldBe(brokenOff.Successor.FinanceId);
     }
 
     [Fact]
-    public void FindCurrentSegment_follows_a_two_hop_renewal_chain_to_the_latest_segment()
+    public void FindLatestSegment_follows_a_two_hop_renewal_chain_to_the_latest_segment()
     {
         var rent = MonthlyBill(-150m, 5, new DateOnly(2023, 1, 5), new DateOnly(2026, 1, 5));
         var firstRenewal = BreakOffFactory.Renew(new RenewalRequest
@@ -953,23 +953,42 @@ public class BreakOffFactoryTests
 
         // Starting from the OLDEST segment (the original, twice-superseded
         // predecessor) must skip past the middle one straight to the latest.
-        var current = BreakOffFactory.FindCurrentSegment(firstRenewal.Predecessor, allPatterns);
+        var current = BreakOffFactory.FindLatestSegment(firstRenewal.Predecessor, allPatterns);
 
         current.FinanceId.ShouldBe(secondRenewal.Successor.FinanceId);
     }
 
     [Fact]
-    public void FindCurrentSegment_on_a_pattern_with_no_history_returns_itself()
+    public void FindLatestSegment_on_a_pattern_with_no_history_returns_itself()
     {
         var rent = MonthlyBill(-1_600m, 1, new DateOnly(2025, 1, 1), new DateOnly(2026, 1, 1));
 
-        var current = BreakOffFactory.FindCurrentSegment(rent, [rent]);
+        var current = BreakOffFactory.FindLatestSegment(rent, [rent]);
 
         current.FinanceId.ShouldBe(rent.FinanceId);
     }
 
+    [Fact]
+    public void FindTodaysSegment_picks_the_segment_whose_dates_include_today_not_the_latest()
+    {
+        var first = MonthlyBill(-130m, 12, new DateOnly(2026, 9, 14), new DateOnly(2027, 1, 5), id: 11, source: "ATT 1");
+        var renewal = MonthlyBill(-130m, 12, new DateOnly(2027, 1, 6), new DateOnly(2029, 1, 6), id: 26, source: "ATT 1");
+
+        BreakOffFactory.FindTodaysSegment(renewal, [first, renewal], new DateOnly(2026, 12, 1)).FinanceId.ShouldBe(11);
+        BreakOffFactory.FindLatestSegment(renewal, [first, renewal]).FinanceId.ShouldBe(26);
+    }
+
+    [Fact]
+    public void FindTodaysSegment_falls_back_to_the_latest_when_no_segment_includes_today()
+    {
+        var first = MonthlyBill(-130m, 12, new DateOnly(2027, 1, 6), new DateOnly(2027, 6, 5), id: 11, source: "ATT 1");
+        var renewal = MonthlyBill(-130m, 12, new DateOnly(2027, 6, 6), new DateOnly(2029, 1, 6), id: 26, source: "ATT 1");
+
+        BreakOffFactory.FindTodaysSegment(first, [first, renewal], new DateOnly(2026, 12, 1)).FinanceId.ShouldBe(26);
+    }
+
     // FindPredecessor/FindSuccessor — same Source-reuse lookup as
-    // FindCurrentSegment, split into the two directions an editing UI
+    // FindLatestSegment, split into the two directions an editing UI
     // actually needs to ask about a specific segment: does this one
     // continue from an earlier one, and has it since been continued by a
     // later one.

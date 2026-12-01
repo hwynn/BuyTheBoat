@@ -423,13 +423,14 @@ public static class BreakOffFactory
     }
 
     /// <summary>
-    /// [CALC] Finds the current segment of a bill or paycheck, the one nothing has replaced since, starting from any segment in its history.
-    /// BreakOff and Renew always copy the predecessor's Source to the successor, so the current segment is the one sharing that Source with the latest start.
+    /// [CALC] Finds the latest segment of a bill or paycheck, the one nothing has replaced since, starting from any segment in its history.
+    /// BreakOff and Renew always copy the predecessor's Source to the successor, so the latest segment is the one sharing that Source with the latest start.
+    /// It can start in the future (a renewal); FindTodaysSegment finds the one in effect on a given day.
     /// </summary>
     /// <param name="pattern">Any segment of the bill or paycheck — the current one, an old superseded one, or anything in between.</param>
     /// <param name="allPatterns">Every pattern to search — normally the same list already passed to BreakOff/Renew.</param>
     /// <returns>The pattern itself, if nothing has since changed or renewed it, or whichever later segment has.</returns>
-    public static FinancialPattern FindCurrentSegment(FinancialPattern pattern, IReadOnlyList<FinancialPattern> allPatterns) =>
+    public static FinancialPattern FindLatestSegment(FinancialPattern pattern, IReadOnlyList<FinancialPattern> allPatterns) =>
         allPatterns
             .Where(candidate => candidate.Source == pattern.Source)
             .Append(pattern) // always a candidate, even if the caller's list omits it
@@ -437,12 +438,28 @@ public static class BreakOffFactory
             .First();
 
     /// <summary>
+    /// [CALC] Finds the segment of a bill or paycheck in effect on the given day: the one whose dates (lead-in included) contain it.
+    /// When none does (the whole chain is in the past or the future), it falls back to the latest segment (FindLatestSegment).
+    /// </summary>
+    /// <param name="pattern">Any segment of the bill or paycheck.</param>
+    /// <param name="allPatterns">Every pattern to search.</param>
+    /// <param name="today">The day to look for, normally the forecast's as-of date.</param>
+    public static FinancialPattern FindTodaysSegment(FinancialPattern pattern, IReadOnlyList<FinancialPattern> allPatterns, DateOnly today) =>
+        allPatterns
+            .Where(candidate => candidate.Source == pattern.Source)
+            .Append(pattern)
+            .Where(candidate => candidate.DatePattern.ActiveSpanContains(today))
+            .OrderByDescending(candidate => candidate.DatePattern.ActiveStart)
+            .FirstOrDefault()
+        ?? FindLatestSegment(pattern, allPatterns);
+
+    /// <summary>
     /// [CALC] Finds the segment just before this one in a break-off or renewal chain: another pattern with the same Source that ends the day before this one starts.
     /// Null when this is the first segment, or was never part of a chain.
     /// Editing screens use this to tell the user "this continues an existing pattern".
     /// </summary>
     /// <param name="pattern">The segment to find a predecessor for.</param>
-    /// <param name="allPatterns">Every pattern to search — normally the same list already passed to BreakOff/Renew/FindCurrentSegment.</param>
+    /// <param name="allPatterns">Every pattern to search — normally the same list already passed to BreakOff/Renew/FindLatestSegment.</param>
     public static FinancialPattern? FindPredecessor(FinancialPattern pattern, IReadOnlyList<FinancialPattern> allPatterns) =>
         allPatterns.FirstOrDefault(candidate =>
             candidate.Source == pattern.Source &&
@@ -454,7 +471,7 @@ public static class BreakOffFactory
     /// Null when nothing has continued this pattern yet, so it's still the current segment.
     /// </summary>
     /// <param name="pattern">The segment to find a successor for.</param>
-    /// <param name="allPatterns">Every pattern to search — normally the same list already passed to BreakOff/Renew/FindCurrentSegment.</param>
+    /// <param name="allPatterns">Every pattern to search — normally the same list already passed to BreakOff/Renew/FindLatestSegment.</param>
     public static FinancialPattern? FindSuccessor(FinancialPattern pattern, IReadOnlyList<FinancialPattern> allPatterns) =>
         allPatterns.FirstOrDefault(candidate =>
             candidate.Source == pattern.Source &&

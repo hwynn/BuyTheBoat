@@ -1647,7 +1647,7 @@ public class FinancePatternSaveConfirmationTests : IDisposable
     // boundary AND the amount, the cascade question nests under "keep it linked" —
     // breaking the chain leaves nothing forward to carry the change onto.
     [Fact]
-    public void The_cascade_question_is_nested_under_keep_it_linked_when_the_edit_also_touches_the_boundary()
+    public void The_cascade_question_is_nested_under_keeping_the_future_occurrences_when_the_end_date_moves_earlier()
     {
         var current = Bill(1, "Rent", -1000m, new DateOnly(2025, 7, 1), new DateOnly(2025, 8, 31));
         var successor = Bill(2, "Rent", -1000m, new DateOnly(2025, 9, 1), new DateOnly(2025, 12, 1));
@@ -1662,13 +1662,34 @@ public class FinancePatternSaveConfirmationTests : IDisposable
 
         captured.ShouldNotBeNull();
         captured!.Rows.OfType<ChoiceRow>().ShouldNotContain(r => r.Id == ConfirmationRowIds.Cascade); // not a top-level row
-        var chainBoundary = captured.Rows.OfType<ChoiceRow>().Single(r => r.Id == ConfirmationRowIds.ChainBoundary);
-        chainBoundary.Options[0].Children.OfType<ChoiceRow>().ShouldContain(r => r.Id == ConfirmationRowIds.Cascade); // nested under "keep it linked"
-        chainBoundary.Options[1].Children.ShouldBeEmpty(); // nothing under "let the chain break"
+        captured.Rows.OfType<ChoiceRow>().ShouldNotContain(r => r.Id == ConfirmationRowIds.ChainBoundary); // an earlier end isn't a stay-linked question
+        var endEarlier = captured.Rows.OfType<ChoiceRow>().Single(r => r.Id == ConfirmationRowIds.EndEarlier);
+        endEarlier.Options[0].Children.ShouldBeEmpty(); // nothing under "remove the future occurrences"
+        endEarlier.Options[1].Children.OfType<ChoiceRow>().ShouldContain(r => r.Id == ConfirmationRowIds.Cascade); // nested under "keep"
     }
 
     [Fact]
-    public void Breaking_the_chain_stops_the_amount_from_carrying_forward()
+    public void Ending_earlier_removes_every_later_segment_and_its_plans_by_default()
+    {
+        var current = Bill(1, "Rent", -1000m, new DateOnly(2025, 7, 1), new DateOnly(2025, 8, 31));
+        var successor = Bill(2, "Rent", -1000m, new DateOnly(2025, 9, 1), new DateOnly(2025, 12, 1));
+        var laterStill = Bill(3, "Rent", -1000m, new DateOnly(2025, 12, 2), new DateOnly(2026, 6, 1));
+        _financialPatterns.Save(current, accountId: 1);
+        _financialPatterns.Save(successor, accountId: 1);
+        _financialPatterns.Save(laterStill, accountId: 1);
+        _earMarkPatterns.Save(Plan(successor, -1000m, new DateOnly(2025, 9, 1), new DateOnly(2025, 12, 1)));
+        _earMarkPatterns.Save(Plan(laterStill, -1000m, new DateOnly(2025, 12, 2), new DateOnly(2026, 6, 1)));
+
+        var edited = Bill(1, "Rent", -1000m, new DateOnly(2025, 7, 1), new DateOnly(2025, 8, 15));
+        Confirmation(1, edited, accountId: 1, Forecast()).Run().ShouldBeTrue(); // default: remove the future occurrences
+
+        _financialPatterns.GetAll().Select(p => p.FinanceId).ShouldBe([1]);
+        _earMarkPatterns.GetAll().ShouldNotContain(p => p.FinanceId == 2 || p.FinanceId == 3);
+        _financialPatterns.GetAll().Single().DatePattern.Until.ShouldBe(new DateOnly(2025, 8, 15));
+    }
+
+    [Fact]
+    public void Keeping_the_future_occurrences_still_carries_the_amount_forward()
     {
         var current = Bill(1, "Rent", -1000m, new DateOnly(2025, 7, 1), new DateOnly(2025, 8, 31));
         var successor = Bill(2, "Rent", -1000m, new DateOnly(2025, 9, 1), new DateOnly(2025, 12, 1));
@@ -1677,29 +1698,115 @@ public class FinancePatternSaveConfirmationTests : IDisposable
 
         var edited = Bill(1, "Rent", -1200m, new DateOnly(2025, 7, 1), new DateOnly(2025, 8, 15));
         var confirmation = Confirmation(1, edited, accountId: 1, Forecast());
-        confirmation.ConfirmImplicitChanges = request => new ConfirmationOutcome
+        confirmation.ConfirmImplicitChanges = _ => new ConfirmationOutcome
         {
             Proceed = true,
-            ChosenOptionIndex = new Dictionary<string, int> { [ConfirmationRowIds.ChainBoundary] = 1 }, // let the chain break
+            ChosenOptionIndex = new Dictionary<string, int> { [ConfirmationRowIds.EndEarlier] = 1 }, // keep; the nested cascade defaults to apply forward
         };
-
         confirmation.Run().ShouldBeTrue();
 
-        _financialPatterns.GetAll().Single(p => p.FinanceId == 2).Amount.ShouldBe(-1000m); // the later segment keeps its old amount — the change didn't carry forward
+        _financialPatterns.GetAll().Single(p => p.FinanceId == 2).Amount.ShouldBe(-1200m);
     }
 
     [Fact]
-    public void Keeping_the_chain_linked_still_carries_the_amount_forward()
+    public void Ending_earlier_ends_this_segments_plan_too_and_leaves_no_jar_or_earmark_behind()
     {
         var current = Bill(1, "Rent", -1000m, new DateOnly(2025, 7, 1), new DateOnly(2025, 8, 31));
         var successor = Bill(2, "Rent", -1000m, new DateOnly(2025, 9, 1), new DateOnly(2025, 12, 1));
         _financialPatterns.Save(current, accountId: 1);
         _financialPatterns.Save(successor, accountId: 1);
+        var currentPlan = Plan(current, -1000m, new DateOnly(2025, 7, 1), new DateOnly(2025, 8, 31));
+        var successorPlan = Plan(successor, -1000m, new DateOnly(2025, 9, 1), new DateOnly(2025, 12, 1));
+        _earMarkPatterns.Save(currentPlan);
+        _earMarkPatterns.Save(successorPlan);
+        _manualEarmarks.Save(ManualEarmark.Create(new ManualEarmarkOptions { FinanceId = 1, Date = new DateOnly(2025, 8, 20), Amount = 50m }, currentPlan));
+        _manualEarmarks.Save(ManualEarmark.Create(new ManualEarmarkOptions { FinanceId = 2, Date = new DateOnly(2025, 9, 15), Amount = 50m }, successorPlan));
 
-        var edited = Bill(1, "Rent", -1200m, new DateOnly(2025, 7, 1), new DateOnly(2025, 8, 15));
-        Confirmation(1, edited, accountId: 1, Forecast()).Run().ShouldBeTrue(); // default: keep linked + apply going forward
+        var newEnd = new DateOnly(2025, 8, 15);
+        Confirmation(1, Bill(1, "Rent", -1000m, new DateOnly(2025, 7, 1), newEnd), accountId: 1, Forecast()).Run().ShouldBeTrue();
 
-        _financialPatterns.GetAll().Single(p => p.FinanceId == 2).Amount.ShouldBe(-1200m); // carried forward, since the chain stayed linked
+        // The edited segment's own plan ends with it, and its manual earmark past the new end is gone.
+        _earMarkPatterns.GetAll().Where(p => p.FinanceId == 1).ShouldAllBe(p => p.DatePattern.Until <= newEnd);
+        _manualEarmarks.GetAll().ShouldBeEmpty();
+
+        // The later segment's plan and manual earmark went with it.
+        _earMarkPatterns.GetAll().ShouldNotContain(p => p.FinanceId == 2);
+
+        // A fresh forecast has no jar for the removed segment, and none for this one after its new end, so that money is free again.
+        var page = Forecast().PrimaryAccountPage;
+        page.BalanceRecord.Values.SelectMany(snapshot => snapshot.FundJars).ShouldNotContain(jar => jar.FinanceId == 2);
+        page.BalanceRecord.Where(entry => entry.Key > newEnd).SelectMany(entry => entry.Value.FundJars).ShouldNotContain(jar => jar.FinanceId == 1);
+        page.BalanceRecord.Values.SelectMany(snapshot => snapshot.EarMarkEvents).ShouldNotContain(e => e.FinanceId == 2);
+    }
+
+    [Fact]
+    public void The_end_earlier_question_names_the_expense_its_new_end_and_when_it_would_resume()
+    {
+        var current = Bill(1, "ATT 1", -130m, new DateOnly(2026, 9, 14), new DateOnly(2027, 1, 5));
+        var successor = Bill(2, "ATT 1", -130m, new DateOnly(2027, 1, 6), new DateOnly(2029, 1, 6));
+        _financialPatterns.Save(current, accountId: 1);
+        _financialPatterns.Save(successor, accountId: 1);
+
+        var ended = Bill(1, "ATT 1", -130m, new DateOnly(2026, 9, 14), new DateOnly(2026, 12, 1));
+        ImplicitChangeConfirmationRequest? captured = null;
+        var confirmation = Confirmation(1, ended, accountId: 1, Forecast());
+        confirmation.ConfirmImplicitChanges = request => { captured = request; return Confirm.Proceed(); };
+        confirmation.Run();
+
+        var row = captured!.Rows.OfType<ChoiceRow>().Single(r => r.Id == ConfirmationRowIds.EndEarlier);
+        row.Question.ShouldBe("The expense will end earlier. Would you like to remove existing future occurrences of this expense?");
+        row.DefaultIndex.ShouldBe(0);
+        row.Options[0].Label.ShouldBe("Yes, remove the future occurrences");
+        row.Options[1].Label.ShouldBe("Keep the existing copy of this expense in the future.");
+        row.Options[1].Consequence.ShouldBe("This expense will resume around Jan 6, 2027.");
+        row.Options[0].Consequence.ShouldEndWith(" will not appear after Dec 1, 2026.");
+    }
+
+    [Fact]
+    public void The_details_question_is_nested_under_keeping_the_future_occurrences_when_the_end_date_moves_earlier()
+    {
+        var current = Bill(1, "ATT 1", -130m, new DateOnly(2026, 9, 14), new DateOnly(2027, 1, 5));
+        var successor = Bill(2, "ATT 1", -130m, new DateOnly(2027, 1, 6), new DateOnly(2029, 1, 6));
+        _financialPatterns.Save(current, accountId: 1);
+        _financialPatterns.Save(successor, accountId: 1);
+
+        // Ending on a date turns off "keeps going", one of the details that could carry forward.
+        var ended = FinancialPattern.Create(new FinancialPatternOptions
+        {
+            FinanceId = 1,
+            Source = "ATT 1",
+            Amount = -130m,
+            DatePattern = Monthly(new DateOnly(2026, 9, 14), new DateOnly(2026, 12, 1), null),
+            Priority = 3,
+        });
+        ImplicitChangeConfirmationRequest? captured = null;
+        var confirmation = Confirmation(1, ended, accountId: 1, Forecast());
+        confirmation.ConfirmImplicitChanges = request => { captured = request; return Confirm.Proceed(); };
+        confirmation.Run();
+
+        captured!.Rows.OfType<ChoiceRow>().ShouldNotContain(r => r.Id == ConfirmationRowIds.TrivialFieldsCascade); // not a top-level row
+        var endEarlier = captured.Rows.OfType<ChoiceRow>().Single(r => r.Id == ConfirmationRowIds.EndEarlier);
+        endEarlier.Options[0].Children.ShouldBeEmpty(); // nothing under "remove the future occurrences"
+        endEarlier.Options[1].Children.OfType<ChoiceRow>().ShouldContain(r => r.Id == ConfirmationRowIds.TrivialFieldsCascade);
+    }
+
+    [Fact]
+    public void The_end_earlier_question_says_paycheck_for_income()
+    {
+        var current = Bill(1, "Staffmark", 570m, new DateOnly(2026, 9, 14), new DateOnly(2027, 1, 5));
+        var successor = Bill(2, "Staffmark", 570m, new DateOnly(2027, 1, 6), new DateOnly(2029, 1, 6));
+        _financialPatterns.Save(current, accountId: 1);
+        _financialPatterns.Save(successor, accountId: 1);
+
+        var ended = Bill(1, "Staffmark", 570m, new DateOnly(2026, 9, 14), new DateOnly(2026, 12, 1));
+        ImplicitChangeConfirmationRequest? captured = null;
+        var confirmation = Confirmation(1, ended, accountId: 1, Forecast());
+        confirmation.ConfirmImplicitChanges = request => { captured = request; return Confirm.Proceed(); };
+        confirmation.Run();
+
+        var row = captured!.Rows.OfType<ChoiceRow>().Single(r => r.Id == ConfirmationRowIds.EndEarlier);
+        row.Question.ShouldBe("The paycheck will end earlier. Would you like to remove existing future occurrences of this paycheck?");
+        row.Options[1].Consequence.ShouldBe("This paycheck will resume around Jan 6, 2027.");
     }
 
     // #5 — a chain neighbor stretched by keeping the boundary linked grows its OWN
@@ -1725,7 +1832,7 @@ public class FinancePatternSaveConfirmationTests : IDisposable
     // Successor case: pulling S's end back to June stretches T's start back to
     // July 1, and T's own plan grows back with it.
     [Fact]
-    public void Keeping_the_chain_linked_grows_a_stretched_successors_own_plan()
+    public void Keeping_the_future_occurrences_leaves_the_later_segment_and_its_plan_where_they_were()
     {
         var current = Bill(1, "Rent", -1000m, new DateOnly(2025, 1, 1), new DateOnly(2025, 8, 31));
         var successor = Bill(2, "Rent", -1000m, new DateOnly(2025, 9, 1), new DateOnly(2025, 12, 1));
@@ -1734,11 +1841,16 @@ public class FinancePatternSaveConfirmationTests : IDisposable
         _earMarkPatterns.Save(Plan(successor, -1000m, new DateOnly(2025, 9, 1), new DateOnly(2025, 12, 1)));
 
         var shortened = Bill(1, "Rent", -1000m, new DateOnly(2025, 1, 1), new DateOnly(2025, 6, 30));
-        Confirmation(1, shortened, accountId: 1, Forecast()).Run().ShouldBeTrue();
+        var confirmation = Confirmation(1, shortened, accountId: 1, Forecast());
+        confirmation.ConfirmImplicitChanges = _ => new ConfirmationOutcome
+        {
+            Proceed = true,
+            ChosenOptionIndex = new Dictionary<string, int> { [ConfirmationRowIds.EndEarlier] = 1 }, // keep the future occurrences
+        };
+        confirmation.Run().ShouldBeTrue();
 
-        var successorPlans = _earMarkPatterns.GetAll().Where(p => p.FinanceId == 2).ToList();
-        successorPlans.ShouldHaveSingleItem();
-        successorPlans[0].DatePattern.ActiveStart.ShouldBe(new DateOnly(2025, 7, 1)); // grew back to the successor's new start
+        _financialPatterns.GetAll().Single(p => p.FinanceId == 2).DatePattern.ActiveStart.ShouldBe(new DateOnly(2025, 9, 1)); // not stretched back
+        _earMarkPatterns.GetAll().Single(p => p.FinanceId == 2).DatePattern.ActiveStart.ShouldBe(new DateOnly(2025, 9, 1));
     }
 
     // #6 — M1's silent join. Both segments save at the same rate on the same

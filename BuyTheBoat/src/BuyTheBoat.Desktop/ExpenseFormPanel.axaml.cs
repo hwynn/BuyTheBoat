@@ -123,7 +123,7 @@ public partial class ExpenseFormPanel : UserControl
     /// <param name="accounts">Every account, to populate the account picker.</param>
     /// <param name="transferFinanceIds">Finance ids that are transfer legs — excluded from the instance picker.</param>
     /// <param name="earMarkPatterns">Every savings plan, so the Summary region can find this Expense's own linked plan.</param>
-    /// <param name="allPatterns">Every FinancialPattern — LoadPattern's own BreakOffFactory.FindCurrentSegment redirect needs the full chain to search, not just the one pattern being loaded.</param>
+    /// <param name="allPatterns">Every FinancialPattern — LoadPattern's own BreakOffFactory.FindTodaysSegment redirect needs the full chain to search, not just the one pattern being loaded.</param>
     /// <param name="manualEarmarks">Every manual earmark, so the Summary's no-forecast jar reading counts one-off adds and withdrawals.</param>
     public void SetContext(
         IReadOnlyDictionary<int, int> accountIdByFinanceId,
@@ -219,10 +219,11 @@ public partial class ExpenseFormPanel : UserControl
         ClearDirty();
     }
 
-    /// <summary>[CALC] Works out which segment of a chain to open: the one the user picks when there are several and a picker is wired, otherwise the current one.</summary>
+    /// <summary>[CALC] Works out which segment of a chain to open: the one the user picks when there are several and a picker is wired, otherwise the one in effect on the as-of date.</summary>
     private FinancialPattern ChooseSegmentToLoad(FinancialPattern existing)
     {
-        var current = BreakOffFactory.FindCurrentSegment(existing, _allPatterns);
+        var asOf = RequestForecast?.Invoke().AsOfDate ?? DateOnly.FromDateTime(DateTime.Today);
+        var current = BreakOffFactory.FindTodaysSegment(existing, _allPatterns, asOf);
 
         var segments = _allPatterns
             .Where(pattern => pattern.Source == existing.Source)

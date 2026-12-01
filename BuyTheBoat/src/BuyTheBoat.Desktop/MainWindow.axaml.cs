@@ -1456,7 +1456,7 @@ public partial class MainWindow : Window
 
         // A transfer's two patterns are hidden from this list — a transfer shows on its own tab as one thing, not as its two underlying patterns.
         // The engine still reads every pattern when forecasting.
-        // A break-off chain shows as one row (its segments share a Source, as BreakOffFactory.FindCurrentSegment reads them); opening it asks which segment.
+        // A break-off chain shows as one row (its segments share a Source, as BreakOffFactory.FindLatestSegment reads them); opening it asks which segment.
         FinancialPatternsGrid.ItemsSource = _financialPatterns.GetAllExcludingTransferPatterns()
             .GroupBy(pattern => pattern.Source)
             .Select(chain =>
@@ -2285,7 +2285,7 @@ public partial class MainWindow : Window
     /// <param name="segments">Every FinancialPattern in the chain (same Source) — always more than one; ExpenseFormPanel only calls this when there's a real choice.</param>
     private FinancialPattern? PickChainSegmentToEdit(IReadOnlyList<FinancialPattern> segments)
     {
-        var picker = new ChainSegmentPickerWindow(segments);
+        var picker = new ChainSegmentPickerWindow(segments, CurrentAsOfDate());
         return picker.ShowDialogAndWait<bool>(this) ? picker.SelectedSegment : null;
     }
 
@@ -2447,7 +2447,7 @@ public partial class MainWindow : Window
             var transferFinanceIds = _financialPatterns.GetTransferFinanceIds();
             var dueForRenewal = all
                 .Where(pattern => pattern.AutoRenew && !transferFinanceIds.Contains(pattern.FinanceId))
-                .Select(pattern => BreakOffFactory.FindCurrentSegment(pattern, all))
+                .Select(pattern => BreakOffFactory.FindLatestSegment(pattern, all))
                 .DistinctBy(segment => segment.FinanceId)
                 .Where(segment => segment.DatePattern.Until < horizon)
                 .ToList();

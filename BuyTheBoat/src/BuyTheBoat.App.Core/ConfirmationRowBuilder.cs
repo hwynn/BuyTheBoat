@@ -46,6 +46,11 @@ internal sealed record RowInputs
     public bool TouchesChainBoundary { get; init; }
     public bool PlanTouchesChainBoundary { get; init; }
     public string StayLinkedWarning { get; init; } = "";
+
+    /// <summary>"expense" or "paycheck" when the edit moves the end date earlier and later segments exist, for the remove-or-keep question; "" when it doesn't apply.</summary>
+    public string EndEarlierNoun { get; init; } = "";
+    public string RemoveFutureConsequence { get; init; } = "";
+    public string KeepFutureConsequence { get; init; } = "";
     public string LetItBreakWarning { get; init; } = "";
     public bool ChangeCanCascade { get; init; }
     public bool PlanChangeCanCascade { get; init; }
@@ -249,6 +254,46 @@ internal static class ConfirmationRowBuilder
                 Layout: OptionLayout.Stacked);
         }
 
+        // The trivial-fields cascade (Priority, Mandatory, Description, Notes, AutoRenew), defaulting to just this segment, unlike the Amount and shape cascade.
+        ChoiceRow? trivialFieldsRow = r.TrivialFieldsCanCascade
+            ? new ChoiceRow(ConfirmationRowIds.TrivialFieldsCascade,
+                "This also changes details like priority, mandatory, description, or notes. Update later segments too?",
+                [
+                    new ChoiceOption("Only this segment", "", r.TrivialFieldsCascadeDescription),
+                    new ChoiceOption("Apply it going forward too", "", r.TrivialFieldsCascadeDescription),
+                ],
+                DefaultIndex: 0,
+                Layout: OptionLayout.Stacked)
+            : null;
+
+        // Moving the end date earlier ends the bill or paycheck: remove every later segment (the default) or keep them all.
+        // The cascade and trivial-fields questions nest under "keep", since removing leaves nothing to carry them onto.
+        if (r.EndEarlierNoun != "")
+        {
+            List<ConfirmationRow> keepChildren = [];
+            if (cascadeRow is not null && !(r.TouchesChainBoundary || r.PlanTouchesChainBoundary))
+            {
+                keepChildren.Add(cascadeRow);
+            }
+
+            if (trivialFieldsRow is not null)
+            {
+                keepChildren.Add(trivialFieldsRow);
+            }
+
+            rows.Add(new ChoiceRow(ConfirmationRowIds.EndEarlier,
+                $"The {r.EndEarlierNoun} will end earlier. Would you like to remove existing future occurrences of this {r.EndEarlierNoun}?",
+                [
+                    new ChoiceOption("Yes, remove the future occurrences", "", r.RemoveFutureConsequence),
+                    new ChoiceOption($"Keep the existing copy of this {r.EndEarlierNoun} in the future.", "", r.KeepFutureConsequence)
+                    {
+                        Children = keepChildren,
+                    },
+                ],
+                DefaultIndex: 0,
+                Layout: OptionLayout.Stacked));
+        }
+
         // "Stay linked or break", for either kind of chain; each option carries its own consequence.
         // The cascade question nests under "keep it linked", since breaking the chain leaves nothing to cascade onto.
         if (r.TouchesChainBoundary || r.PlanTouchesChainBoundary)
@@ -265,7 +310,7 @@ internal static class ConfirmationRowBuilder
                 DefaultIndex: 0,
                 Layout: OptionLayout.Stacked));
         }
-        else if (cascadeRow is not null)
+        else if (cascadeRow is not null && r.EndEarlierNoun == "")
         {
             rows.Add(cascadeRow); // no chain boundary in play — the cascade question stands on its own
         }
@@ -289,17 +334,9 @@ internal static class ConfirmationRowBuilder
                 Layout: OptionLayout.Stacked));
         }
 
-        // The trivial-fields cascade (Priority, Mandatory, Description, Notes, AutoRenew), defaulting to just this segment, unlike the Amount and shape cascade.
-        if (r.TrivialFieldsCanCascade)
+        if (trivialFieldsRow is not null && r.EndEarlierNoun == "")
         {
-            rows.Add(new ChoiceRow(ConfirmationRowIds.TrivialFieldsCascade,
-                "This also changes details like priority, mandatory, description, or notes. Update later segments too?",
-                [
-                    new ChoiceOption("Only this segment", "", r.TrivialFieldsCascadeDescription),
-                    new ChoiceOption("Apply it going forward too", "", r.TrivialFieldsCascadeDescription),
-                ],
-                DefaultIndex: 0,
-                Layout: OptionLayout.Stacked));
+            rows.Add(trivialFieldsRow); // nested under "keep" instead when the end-earlier question is asked
         }
 
         // The paycheck cascade: the popup pre-selects "update them", while no popup (DefaultOutcome) leaves the bills alone, so nothing re-paces money without asking.
