@@ -41,6 +41,7 @@ public static class TransactionLogBookFactory
         DateOnly? firstNegative = null;
         var floored = new List<(DateOnly Date, int FinanceId)>();
         var underfundedReleases = new List<(DateOnly Date, int FinanceId)>();
+        var uncoveredSetAsides = new List<(DateOnly Date, int FinanceId)>();
 
         foreach (var input in accountInputs)
         {
@@ -59,6 +60,7 @@ public static class TransactionLogBookFactory
             }
             floored.AddRange(built.Floored);
             underfundedReleases.AddRange(built.UnderfundedReleases);
+            uncoveredSetAsides.AddRange(built.UncoveredSetAsides);
         }
 
         // Every account's patterns and plans combined, for the forecast-wide jar labels and goal shortfalls.
@@ -111,6 +113,7 @@ public static class TransactionLogBookFactory
             HasNegativeFreeBalance = firstNegative is not null,
             FirstNegativeFreeBalanceDate = firstNegative,
             FlooredManualEarmarks = floored,
+            UncoveredSetAsides = uncoveredSetAsides,
             Accounts = accountForecasts,
             Household = BuildHouseholdSummary(accountForecasts),
         };
@@ -354,7 +357,8 @@ public static class TransactionLogBookFactory
         AccountTransactionPage Page,
         DateOnly? FirstNegativeDate,
         IReadOnlyList<(DateOnly Date, int FinanceId)> Floored,
-        IReadOnlyList<(DateOnly Date, int FinanceId)> UnderfundedReleases);
+        IReadOnlyList<(DateOnly Date, int FinanceId)> UnderfundedReleases,
+        IReadOnlyList<(DateOnly Date, int FinanceId)> UncoveredSetAsides);
 
     /// <summary>[CALC] Builds one account's page: its day-by-day balance record, worked out from only its own patterns, starting balance, and cushion.</summary>
     /// <param name="input">The account's patterns, seed balance, and cushion.</param>
@@ -493,6 +497,7 @@ public static class TransactionLogBookFactory
         DateOnly? firstNegativeDate = initialSnapshot.ExpectedFreeAmount < 0m ? asOfDate : null;
         var flooredManualEarmarks = new List<(DateOnly Date, int FinanceId)>();
         var underfundedReleases = new List<(DateOnly Date, int FinanceId)>();
+        var uncoveredSetAsides = new List<(DateOnly Date, int FinanceId)>();
 
         // Builds a BalanceSnapshot for each snapshot date from the previous day's values and adds it to balanceRecord.
         foreach (var date in snapshotDates)
@@ -538,7 +543,7 @@ public static class TransactionLogBookFactory
                 isDeallocationDay = releaseResult.IsDeallocationDay;
 
                 // 3.13.5.3.a1: adds each of today's earmark events to its jar in jarValues (or to cushionValue), flooring at 0.
-                // This is the only place jar and cushion balances change; releases and give-backs arrive here as ordinary earmark events.
+                // This loop and TakeBackUnbackedSetAsides just below are the only places jar and cushion balances change; releases and give-backs arrive here as ordinary earmark events.
                 foreach (var earMarkEvent in earMarkEvents)
                 {
                     if (earMarkEvent.FinanceId is not { } financeId)
@@ -575,6 +580,12 @@ public static class TransactionLogBookFactory
                         milestones[financeId] += earMarkEvent.ExpectedAmount;
                     }
                 }
+
+                // DIVERGENCE(set-aside-cap), 3.13.5.3.a2: must run after the loop above, so a same-day contribution and release have already washed out.
+                var takeBack = TakeBackUnbackedSetAsides(
+                    earMarkEvents, jarValues, cushionValue, expected - currentUnpaidExpected);
+                cushionValue = takeBack.CushionValue;
+                uncoveredSetAsides.AddRange(takeBack.ShortedFinanceIds.Select(financeId => (date, financeId)));
 
                 // ASSUMED-PAIRING(3.13c.a10): sets the milestone back to 0 for each bill or goal that occurred today.
                 // Must run after the loop above, so a same-day final contribution washes out with the release.
@@ -631,7 +642,7 @@ public static class TransactionLogBookFactory
             CurrentFreeAmount = initialSnapshot.ExpectedFreeAmount,
         };
 
-        return new AccountPageBuild(accountPage, firstNegativeDate, flooredManualEarmarks, underfundedReleases);
+        return new AccountPageBuild(accountPage, firstNegativeDate, flooredManualEarmarks, underfundedReleases, uncoveredSetAsides);
     }
 
     /// <summary>[CALC] Returns the list for a date in a date-keyed dictionary, creating and inserting an empty one if it isn't there yet.</summary>
@@ -955,6 +966,52 @@ public static class TransactionLogBookFactory
                     nameof(earMarkEvents));
             }
         }
+    }
+
+    /// <summary>
+    /// [CALC] DIVERGENCE(set-aside-cap), 3.13.5.3.a2: keeps a day's set-asides from putting more in jars than the account holds: when they'd leave free money below zero, the latest ones give back what isn't there, so that jar shows behind instead of full.
+    /// First come first served, as the design notes describe: earlier set-asides keep their money, and no other jar is drawn on.
+    /// Milestones still count the full planned amounts, so the jar reads as behind its plan.
+    /// Returns the cushion's new balance and the jars whose set-aside came up short; jar balances change in place.
+    /// </summary>
+    /// <param name="earMarkEvents">The day's earmark events, in the order they were applied.</param>
+    /// <param name="jarValues">Every jar's balance after the day's events, adjusted in place.</param>
+    /// <param name="cushionValue">The safety cushion's balance after the day's events.</param>
+    /// <param name="available">The account's money that day, less bills still owed from before the as-of date.</param>
+    internal static (decimal CushionValue, IReadOnlyList<int> ShortedFinanceIds) TakeBackUnbackedSetAsides(
+        IReadOnlyList<EarMarkEvent> earMarkEvents, Dictionary<int, decimal> jarValues, decimal cushionValue, decimal available)
+    {
+        var missing = jarValues.Values.Sum() + cushionValue - available;
+        var shorted = new List<int>();
+
+        // Latest first, so the earliest set-asides keep their money; each gives back at most what it put in and what its jar still holds.
+        for (var i = earMarkEvents.Count - 1; i >= 0 && missing > 0m; i--)
+        {
+            var earMarkEvent = earMarkEvents[i];
+            if (earMarkEvent.ExpectedAmount <= 0m)
+            {
+                continue;
+            }
+
+            if (earMarkEvent.FinanceId is { } financeId)
+            {
+                var takeBack = Math.Min(missing, Math.Min(earMarkEvent.ExpectedAmount, jarValues[financeId]));
+                jarValues[financeId] -= takeBack;
+                missing -= takeBack;
+                if (takeBack > 0m)
+                {
+                    shorted.Add(financeId);
+                }
+            }
+            else
+            {
+                var takeBack = Math.Min(missing, Math.Min(earMarkEvent.ExpectedAmount, cushionValue));
+                cushionValue -= takeBack;
+                missing -= takeBack;
+            }
+        }
+
+        return (cushionValue, shorted);
     }
 
     /// <summary>[CALC] Stops the forecast if a day has two one-off earmarks for the same jar (the safety cushion included) instead of one merged earmark.</summary>

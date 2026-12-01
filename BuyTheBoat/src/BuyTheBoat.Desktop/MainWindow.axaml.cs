@@ -908,6 +908,13 @@ public partial class MainWindow : Window
 
         var flooredDates = forecast.FlooredManualEarmarks.Select(floored => floored.Date).ToHashSet();
 
+        // Days a savings plan in the shown accounts got less set aside than planned, because the account didn't have the money (3.13.5.3.a2).
+        var scopedFinanceIds = scope.SelectMany(account => account.Page.FinancePatterns).Select(pattern => pattern.FinanceId).ToHashSet();
+        var uncoveredSetAsideDates = forecast.UncoveredSetAsides
+            .Where(uncovered => scopedFinanceIds.Contains(uncovered.FinanceId))
+            .Select(uncovered => uncovered.Date)
+            .ToHashSet();
+
         // finance id -> (priority, display name), for picking the day's top event.
         var patternInfo = forecast.Accounts
             .SelectMany(account => account.Page.FinancePatterns)
@@ -1000,6 +1007,7 @@ public partial class MainWindow : Window
                 // "Thin" has no defined threshold yet, so only the definite "short" case is worded.
                 var warning = shortNames.Count switch
                 {
+                    0 when uncoveredSetAsideDates.Contains(date) => "not enough to set aside in full",
                     0 => string.Empty,
                     _ when accountFilter is not null => "this account is short",
                     1 => "an account is short",
@@ -1014,7 +1022,7 @@ public partial class MainWindow : Window
                     eventCount,
                     flows,
                     warning,
-                    needsAttention: shortNames.Count > 0 || deallocated || flooredDates.Contains(date)));
+                    needsAttention: shortNames.Count > 0 || deallocated || flooredDates.Contains(date) || uncoveredSetAsideDates.Contains(date)));
             }
 
             months.Add(new MonthRow

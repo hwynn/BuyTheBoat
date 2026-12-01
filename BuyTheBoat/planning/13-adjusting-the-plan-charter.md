@@ -99,6 +99,9 @@ itself):
   decide the order.
 - **Release** a goal's jar on its due date (the balance drops toward zero as the goal is paid).
 - **Floor** a jar at zero on any day it would go negative (flagged in place).
+- **Cap a set-aside** at the money the account has that day: when a day's set-asides would leave free funds
+  below zero, the latest ones give back the difference, first come first served (`3.13.5.3.a2`,
+  `DIVERGENCE(set-aside-cap)`). The calendar warns on those days, and the jar reads as behind its milestone.
 - **Merge** an implicit earmark (a release or a deallocation give-back) into a manual one on the same
   jar/day — `ExplicitAmount` keeps what the user actually entered underneath. The "withdrawal was more than
   the jar held" and "release came up short" flags judge the user's amount and the release separately.
@@ -112,3 +115,19 @@ itself):
   once it ends, its leftover returning to free funds silently (no earmark).
 - **Auto-renew** an open-ended pattern's rule every `SegmentYears` — silent, with a "(renewed *date*)"
   trace appended to the description.
+
+## Open issues — noted 2026-12-01, not yet decided
+
+Edge cases found while testing, left alone on purpose until there's time to choose a fix.
+
+- **A plan's shortfall counts payments from before the plan started.** `CalculateGoalShortfalls` compares
+  every payment over the bill's whole life with every contribution over its plans' lives. When a plan starts
+  after the bill, such as one re-proposed from the as-of date after an edit, the earlier payments look
+  unfunded even though they were paid before the as-of date. Seen on a $2,000 monthly transfer starting Sep 7
+  whose plan was re-proposed from Dec 1: needed $16,000, planned $10,000, so the day detail read
+  "Behind 6,000". Likely fix: count only payments from the plans' earliest start onward.
+- **The as-of day's set-aside counts toward the milestone but never reaches the jar.** A snapshot on the
+  as-of date changes no balances (`ASSUMED-PAIRING(as-of-day-settled)`), but the milestone still adds that
+  day's scheduled contribution. A plan contributing on the as-of date then reads "Behind" its full amount
+  until the next release. Likely fix: don't count the as-of day's scheduled contribution toward the
+  milestone either.

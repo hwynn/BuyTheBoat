@@ -451,9 +451,12 @@ public sealed class JarDetailRow
         string label, FinancialPattern pattern, FundJar jar, decimal saved,
         DayDetailContext context, bool drained, bool floored, bool oneTime)
     {
-        var behind = context.ShortfallsByFinanceId.TryGetValue(pattern.FinanceId, out var shortfall)
-            && shortfall.ShortfallAmount > 0m;
         var milestone = jar.MilestoneAmount ?? 0m;
+
+        // Behind when the plan's own shortfall check says so, or when the jar holds less than its milestone (a set-aside the account couldn't fully cover, 3.13.5.3.a2).
+        var planShortBy = context.ShortfallsByFinanceId.TryGetValue(pattern.FinanceId, out var shortfall) ? shortfall.ShortfallAmount : 0m;
+        var behindBy = Math.Max(planShortBy, milestone - saved);
+        var behind = behindBy > 0m;
         var goalAmount = Math.Abs(pattern.Amount);
 
         var dueText = oneTime
@@ -467,7 +470,7 @@ public sealed class JarDetailRow
             Jar = label,
             AmountText = saved.ToString("N2"),
             StatusKind = behind ? "Behind" : "OnTrack",
-            StatusText = behind ? $"Behind {shortfall!.ShortfallAmount:N0}" : "On track",
+            StatusText = behind ? $"Behind {behindBy:N0}" : "On track",
             SubText = WithFlooredWarning($"milestone {milestone:N0} · goal {goalAmount:N0} · {dueText}", floored),
             ProgressFraction = milestone > 0m
                 ? Math.Min(1.0, (double)(saved / milestone))

@@ -17,7 +17,7 @@ The `{...}` line lists the other assumption IDs (by their bare ID) that must hol
 - **Part I — Foundational class assumptions** *(source: `a02.txt`)*: [Ch.1 TransactionLogPage](#chapter-1-transactionlogpage) · [Ch.2 FinancialPattern](#chapter-2-financialpattern) · [Ch.3 EarMarkPattern](#chapter-3-earmarkpattern) · [Ch.4 ActualTransaction](#chapter-4-actualtransaction) · [Ch.5 ExpectedTransaction](#chapter-5-expectedtransaction) · [Ch.6 EarmarkEvent](#chapter-6-earmarkevent) · [Ch.7 BalanceSnapshot](#chapter-7-balancesnapshot) · [Ch.8 FundJar](#chapter-8-fundjar)
 - **Part II — AccountTransactionPage internal consistency** *(source: `a03.txt`)*: [Ch.9 Identity, bounds & top-level summary](#chapter-9-page-identity-bounds--top-level-maintenance-summary) · [Ch.10 Initial Snapshot](#chapter-10-initial-snapshot) · [Ch.11 Balance Record](#chapter-11-balance-record) · [Ch.12 full_amount & expected amounts](#chapter-12-balance_recordcfull_amount--expected-amounts) · [Ch.13 Fund Jars](#chapter-13-fund-jars) · [Ch.14 Actual Transactions](#chapter-14-actual-transactions) · [Ch.15 Expected Transactions](#chapter-15-expected-transactions) · [Ch.16 Earmarks](#chapter-16-earmarks)
 - **Part III — TransactionLogBook & cross-page consistency** *(source: `a01.txt`)*: [Ch.17 Pattern continuity across pages](#chapter-17-log_pages-finance-pattern--earmark-pattern-continuity-across-pages) · [Ch.18 Derived calcs & initial-snapshot inheritance](#chapter-18-accounttransactionpage-derived-calculations--initial-snapshot-inheritance) · [Ch.19 Expected/Actual pairing completeness](#chapter-19-expectedactual-transaction-pairing-completeness)
-- **Part IV — New assumptions added during the redesign (2026)** *(not verbatim — see its own header note)*: [Ch.20 Editing a finance pattern with existing history](#chapter-20-editing-a-finance-pattern-with-existing-history) · [Ch.21 Money owed when bills outrun the balance](#chapter-21-money-owed-when-bills-outrun-the-balance) · [Ch.22 A fund jar lives within its own finance pattern](#chapter-22-a-fund-jar-lives-within-its-own-finance-pattern)
+- **Part IV — New assumptions added during the redesign (2026)** *(not verbatim — see its own header note)*: [Ch.20 Editing a finance pattern with existing history](#chapter-20-editing-a-finance-pattern-with-existing-history) · [Ch.21 Money owed when bills outrun the balance](#chapter-21-money-owed-when-bills-outrun-the-balance) · [Ch.22 A fund jar lives within its own finance pattern](#chapter-22-a-fund-jar-lives-within-its-own-finance-pattern) · [Ch.23 A jar only holds money the account has](#chapter-23-a-jar-only-holds-money-the-account-has)
 - [Appendix A: Reduction & merge candidates](#appendix-a-reduction--merge-candidates)
 - [Appendix B: Use cases](#appendix-b-use-cases)
 - [Appendix C: Formatting quirks preserved as-is](#appendix-c-formatting-quirks-preserved-as-is)
@@ -422,6 +422,8 @@ Class numbers used throughout, for reference: **1**=TransactionLogBook, **2**=Tr
 	&[1.2.3n.12.5.a1, 1.2.3n.12.5.a2: initial snapshot fund jars are deepcopy of last page's last balancesnapshot]
 ```
 > **Note, flagged 2026-08-05 (author):** as written, this drops the word **unpaired** — it should read "sum of all *unpaired* expected values of repeated earmarks." Without it, the formula is a lifetime-climbing total that never accounts for an earmark a past release already consumed — an absurd result on its own terms: needing $1,500 saved against a $500 bill that's already been paid twice. `3.13.a10` (chart-only — see [06](06-assumption-dependency-graph.md#ch11-balance-record)) already deals in exactly this paired/unpaired distinction for a fund-jar-linked expected transaction, the strongest evidence this is a dropped word rather than original intent. Reproduced verbatim above per this document's own rule regardless.
+>
+> **Note, 2026-12-01 (author):** `3.13.5.3.a1` is narrowed by `3.13.5.3.a2` ([Chapter 23](#chapter-23-a-jar-only-holds-money-the-account-has)): on a day when its earmarks would leave free funds below zero, a jar takes only what the account has. `3.13.5.3.a1` still holds on every other day.
 
 ### Chapter 14: Actual Transactions
 *(`a03.txt`, lines 212-224, under `---Actual Transactions---`)*
@@ -762,6 +764,33 @@ enforced on every snapshot by `FundJarOutsideFinancePatternException`.)*
 > active and closes once it ends. Whatever a closing jar still holds returns to free funds (no earmark).
 > A break-off successor is a new finance pattern, so it gets its own new jar, funded by its plan's
 > `StartingAllocation` on the successor's start date.
+
+### Chapter 23: A jar only holds money the account has
+
+*(Author, 2026-12-01. Code: `TransactionLogBookFactory.TakeBackUnbackedSetAsides`, tagged `DIVERGENCE(set-aside-cap)`.)*
+
+```
+{3.13.5.3.a1, 3.13.4.a1, 3.13.5.4.a1}
+-3.13.5.3.a2: if the earmark_events of balance_record[i] would leave balance_record[i].expected_free_amount below zero, that day's positive earmarks are reduced, latest first, until expected_free_amount is zero or they are all zero. Each is reduced by at most its own expected_amount and never takes a fund jar below what it held before that day. milestone_amount still counts the full scheduled amount.
+```
+> **Why it's stated outright.** `3.13.5.3.a1` adds every earmark to its jar in full, and `3.13.4.a1` subtracts
+> every jar from the balance, so nothing stopped a jar from holding money the account doesn't have. A $2,000
+> set-aside in an account holding $1,706 showed a full jar and "On track", while the account read "Short 294".
+> That answers the first user question, "How much do I have free to spend?", wrongly. This assumption
+> narrows `3.13.5.3.a1`: on a day like that, a jar takes only what's free, and the rest of the set-aside goes
+> unfunded.
+>
+> **First come first served.** This follows the class documentation's note that an earmark which "doesn't have
+> enough money" is not covered by drawing on other jars. Earlier set-asides on the day keep their money; the
+> latest give back first. The safety cushion's daily top-up is added last, so it gives back first.
+>
+> **What it doesn't do.** It is not a deallocation day: only payments trigger one (`3.13c.a6`). Money a jar
+> held before the day is never taken back, and nothing is moved between jars. A same-day contribution and
+> release still wash out first, so this only applies to what's left short after the day's events.
+>
+> **Known gaps.** The day's earmark_events keep their scheduled amounts, so the day's event list can show more
+> than the jar received. A plan's "On track" label comes from its shortfall check, not from the jar, so it can
+> stay "On track" on the short day itself until the plan's own release comes up short.
 
 ---
 

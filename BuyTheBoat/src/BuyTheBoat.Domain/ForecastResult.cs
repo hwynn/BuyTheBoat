@@ -22,6 +22,9 @@ public sealed record ForecastResult
     /// <summary>Days where a manual withdrawal asked for more than its jar held and only took what was there, so the UI can flag that the user's intent didn't fully happen.</summary>
     public IReadOnlyList<(DateOnly Date, int FinanceId)> FlooredManualEarmarks { get; init; } = [];
 
+    /// <summary>Days where a savings plan's set-aside got less than planned because the account didn't have the money (3.13.5.3.a2), so the calendar can warn about that day.</summary>
+    public IReadOnlyList<(DateOnly Date, int FinanceId)> UncoveredSetAsides { get; init; } = [];
+
     /// <summary>One entry per account in the forecast, in input order (just "Primary" for a single account); the forecast views show per-account detail from these.</summary>
     public required IReadOnlyList<AccountForecast> Accounts { get; init; }
 

@@ -4270,4 +4270,86 @@ public class TransactionLogBookFactoryTests
         Should.NotThrow(() =>
             TransactionLogBookFactory.EnsureOneIsolatedEarmarkPerJar(day, [TestEarmark(1, repeated: false), TestEarmark(2, repeated: false), TestEarmark(1, repeated: true), cushionFill]));
     }
+
+    // A $2,000 transfer out on the 10th whose plan sets the whole $2,000 aside on the 3rd, in an account holding only $1,706.
+    private static (FinancialPattern Transfer, EarMarkPattern Plan) TransferSetAsideOnThe3rd()
+    {
+        var transfer = FinancialPattern.Create(new FinancialPatternOptions
+        {
+            FinanceId = 7101,
+            Source = "Transfer to Bill Pool",
+            Amount = -2000m,
+            DatePattern = MonthlyOn(10, new DateOnly(2026, 12, 10), new DateOnly(2027, 6, 30), activeFrom: new DateOnly(2026, 12, 1)),
+        });
+        var plan = EarMarkPattern.Create(
+            new EarMarkPatternOptions
+            {
+                FinanceId = transfer.FinanceId,
+                Amount = -2000m,
+                DatePattern = MonthlyOn(3, new DateOnly(2026, 12, 3), new DateOnly(2027, 6, 3)),
+            },
+            transfer);
+        return (transfer, plan);
+    }
+
+    [Fact]
+    public void A_set_aside_only_fills_its_jar_with_money_the_account_actually_has()
+    {
+        var (transfer, plan) = TransferSetAsideOnThe3rd();
+        var result = TransactionLogBookFactory.CreateForecast(Options(
+            1706m, new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 31), [transfer], [plan]));
+
+        var dec3 = SnapshotOn(result, new DateOnly(2026, 12, 3));
+        Jar(dec3, transfer.FinanceId).ShouldBe(1706m); // not the planned 2,000
+        dec3.ExpectedFreeAmount.ShouldBe(0m); // never below zero from setting money aside
+        dec3.FundJars.Single(jar => jar.FinanceId == transfer.FinanceId).MilestoneAmount.ShouldBe(2000m); // the plan still expected 2,000, so the jar reads as behind
+        result.UncoveredSetAsides.ShouldBe([(new DateOnly(2026, 12, 3), transfer.FinanceId)]); // so the calendar can warn on Dec 3
+    }
+
+    [Fact]
+    public void Set_asides_on_a_short_day_are_first_come_first_served()
+    {
+        var day = new DateOnly(2025, 3, 1);
+        FinancialPattern Goal(string label) => FinancialPattern.Create(new FinancialPatternOptions
+        {
+            FinanceId = _nextFinanceId++,
+            Source = label,
+            Amount = -100m,
+            DatePattern = RecurrenceRule.Create(new RecurrenceRuleOptions
+            {
+                Frequency = RecurrenceFrequency.Yearly,
+                DtStart = new DateOnly(2025, 3, 20),
+                Count = 1,
+                ActiveFrom = new DateOnly(2025, 2, 1),
+            }),
+        });
+        var first = Goal("First");
+        var second = Goal("Second");
+        EarMarkPattern OnePlan(FinancialPattern goal) => EarMarkPattern.Create(
+            new EarMarkPatternOptions
+            {
+                FinanceId = goal.FinanceId,
+                Amount = -100m,
+                DatePattern = RecurrenceRule.Create(new RecurrenceRuleOptions { Frequency = RecurrenceFrequency.Yearly, DtStart = day, Count = 1 }),
+            },
+            goal);
+
+        var result = TransactionLogBookFactory.CreateForecast(Options(
+            150m, new DateOnly(2025, 2, 1), new DateOnly(2025, 3, 31), [first, second], [OnePlan(first), OnePlan(second)]));
+
+        var snapshot = SnapshotOn(result, day);
+        Jar(snapshot, first.FinanceId).ShouldBe(100m); // the earlier one keeps all of its money
+        Jar(snapshot, second.FinanceId).ShouldBe(50m); // the later one gets only what was left
+        snapshot.ExpectedFreeAmount.ShouldBe(0m);
+    }
+
+    [Fact]
+    public void Taking_back_unbacked_set_asides_leaves_a_day_with_enough_money_alone()
+    {
+        var jars = new Dictionary<int, decimal> { [1] = 300m };
+        var events = new List<EarMarkEvent> { new() { FinanceId = 1, EarmarkDate = new DateOnly(2025, 1, 1), RepeatedEarmark = true, ExpectedAmount = 300m, ExplicitAmount = null } };
+
+        TransactionLogBookFactory.TakeBackUnbackedSetAsides(events, jars, cushionValue: 0m, available: 500m).ShortedFinanceIds.ShouldBeEmpty();
+        jars[1].ShouldBe(300m);
+    }
 }
