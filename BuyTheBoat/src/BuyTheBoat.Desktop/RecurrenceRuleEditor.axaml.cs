@@ -37,6 +37,9 @@ public partial class RecurrenceRuleEditor : UserControl
     /// <summary>Dates the schedule skips (RFC 5545 EXDATE, "the glut case"), kept whether or not ExcludedDatesSection is shown.</summary>
     private List<DateOnly> _excludedDates = [];
 
+    /// <summary>The earliest date the "Skip specific dates" picker offers, or null for every occurrence; a host that keeps no history sets it to the as-of date.</summary>
+    private DateOnly? _earliestSkippable;
+
     // The span a host has limited the pickers to (LimitSelectableDates), or null for no limit; kept so Until's lower bound can be worked out again on every Start change.
     private DateOnly? _outerEarliest;
     private DateOnly? _outerLatest;
@@ -227,8 +230,19 @@ public partial class RecurrenceRuleEditor : UserControl
         RruleStringTextBox.IsVisible = isAdvanced;
     }
 
-    /// <summary>[UI] Reveals the "Skip specific dates" section — hidden by default so Expense/Transfer, which don't offer this freedom, are unaffected. One-way: no matching "hide it again" exists yet, since nothing currently needs it.</summary>
-    public void ShowExcludedDatesEditor() => ExcludedDatesSection.IsVisible = true;
+    /// <summary>[UI] Reveals the "Skip specific dates" section — hidden by default so the Expense form, which doesn't offer this freedom, is unaffected. One-way: no matching "hide it again" exists yet, since nothing currently needs it.</summary>
+    /// <param name="earliestSkippable">The earliest date the picker offers, or null for every occurrence.</param>
+    /// <param name="explanation">The section's explanation under its heading, or null to keep the savings-plan wording.</param>
+    public void ShowExcludedDatesEditor(DateOnly? earliestSkippable = null, string? explanation = null)
+    {
+        _earliestSkippable = earliestSkippable;
+        if (explanation is not null)
+        {
+            ExcludedDatesExplanationText.Text = explanation;
+        }
+
+        ExcludedDatesSection.IsVisible = true;
+    }
 
     /// <summary>[UI] Replaces the skipped-dates list and shows the section, for pre-filling a goal-health "skip some events" correction as if the user had picked them; refreshes the preview.</summary>
     /// <param name="excludedDates">The complete set of dates to mark skipped.</param>
@@ -429,11 +443,12 @@ public partial class RecurrenceRuleEditor : UserControl
         UpdateOccurrencesDisplay();
     }
 
-    /// <summary>[UI] Refreshes the dates the "Skip specific dates" picker offers: the schedule's occurrences (read without exclusions) minus the ones already skipped.</summary>
+    /// <summary>[UI] Refreshes the dates the "Skip specific dates" picker offers: the schedule's occurrences (read without exclusions) from the earliest skippable date on, minus the ones already skipped.</summary>
     /// <param name="rule">The just-built rule to read candidate dates from.</param>
     private void UpdateExcludableOccurrences(RecurrenceRule rule)
     {
         var stillExcludable = rule.WithExcludedDates([]).GetOccurrences()
+            .Where(date => _earliestSkippable is not { } earliest || date >= earliest)
             .Except(_excludedDates)
             .ToList();
 

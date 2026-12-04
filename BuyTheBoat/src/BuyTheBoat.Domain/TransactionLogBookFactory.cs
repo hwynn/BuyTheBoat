@@ -1075,7 +1075,7 @@ public static class TransactionLogBookFactory
     /// <summary>
     /// [CALC] Works out each goal's shortfall: whether its Allocation Plan will put in enough by its due date.
     /// Includes every expense with a plan, even when on track (ShortfallAmount is 0), and ignores the display horizon, so a UI can show one row per goal.
-    /// The same formula covers a one-time goal and a repeating bill: the amount needed scales with the occurrence count, and "allocated" includes manual earmarks and StartingAllocation as well as scheduled contributions.
+    /// The same formula covers a one-time goal and a repeating bill: the amount needed scales with the occurrences from the earliest plan's start on, and "allocated" includes manual earmarks and StartingAllocation as well as scheduled contributions.
     /// It compares totals only, so it can't catch a plan that saves most of its money late in the span; AllocationPlanProposer never makes plans that way.
     /// </summary>
     /// <param name="earMarkPatterns">Every savings plan.</param>
@@ -1095,8 +1095,12 @@ public static class TransactionLogBookFactory
             var goal = goalsByFinanceId[financeId];
             var dueDate = goal.DatePattern.Until;
 
+            // From the earliest plan's start (no earlier than the goal's), the same window EarmarkScaling and EarmarkConsolidation use.
+            // Payments before any plan started weren't this plan's to fund, such as a transfer's payments before its plan was re-proposed from the as-of date.
+            var earliestPlanStart = group.Min(earmark => earmark.DatePattern.ActiveStart);
+            var windowStart = earliestPlanStart > goal.DatePattern.ActiveStart ? earliestPlanStart : goal.DatePattern.ActiveStart;
             var occurrenceCount = goal.DatePattern
-                .GetOccurrences(goal.DatePattern.ActiveStart, goal.DatePattern.Until).Count;
+                .GetOccurrences(windowStart, goal.DatePattern.Until).Count;
             var amountNeeded = Math.Abs(goal.Amount) * occurrenceCount;
 
             // StartingAllocation (the entered opening balance) + every plan's

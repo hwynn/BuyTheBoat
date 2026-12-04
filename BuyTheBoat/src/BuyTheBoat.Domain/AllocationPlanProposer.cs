@@ -498,6 +498,7 @@ public static class AllocationPlanProposer
             DtStart = asOfDate,
             Until = billUntil,
         });
+        planPattern = planPattern.WithExcludedDates(ContributionsForSkippedOccurrences(outflow.DatePattern, planPattern));
 
         var plan = EarMarkPattern.Create(
             new EarMarkPatternOptions
@@ -512,6 +513,35 @@ public static class AllocationPlanProposer
 
         // The first contribution is on the plan start, where the jar opens, so no starting earmark is needed.
         return new ProposedAllocationPlan(outflow, plan, null);
+    }
+
+    /// <summary>
+    /// [CALC] Finds the contributions that would have paid for an expense's skipped dates, so the plan skips them too and nothing is set aside for a payment that won't happen.
+    /// Each skipped date's contribution is the plan's last one after the expense's previous date and on or before the skipped one.
+    /// </summary>
+    /// <param name="expense">The expense's schedule, with its skipped dates.</param>
+    /// <param name="plan">The plan's schedule, before any skips.</param>
+    private static IReadOnlyList<DateOnly> ContributionsForSkippedOccurrences(RecurrenceRule expense, RecurrenceRule plan)
+    {
+        if (expense.ExcludedDates.Count == 0)
+        {
+            return [];
+        }
+
+        var expenseDates = expense.WithExcludedDates([]).GetOccurrences();
+        var planDates = plan.GetOccurrences();
+        var skippedContributions = new List<DateOnly>();
+        foreach (var skipped in expense.ExcludedDates)
+        {
+            var previous = expenseDates.LastOrDefault(date => date < skipped);
+            var funding = planDates.LastOrDefault(date => date > previous && date <= skipped);
+            if (funding != default)
+            {
+                skippedContributions.Add(funding);
+            }
+        }
+
+        return skippedContributions.Distinct().Order().ToList();
     }
 
     /// <summary>[CALC] Builds a plan with a single contribution at the as-of date, for the whole amount — a transfer's withdrawal keeps this shape, with no adaptive spreading.</summary>

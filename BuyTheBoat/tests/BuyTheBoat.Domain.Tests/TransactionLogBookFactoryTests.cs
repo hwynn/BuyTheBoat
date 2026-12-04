@@ -4352,4 +4352,32 @@ public class TransactionLogBookFactoryTests
         TransactionLogBookFactory.TakeBackUnbackedSetAsides(events, jars, cushionValue: 0m, available: 500m).ShortedFinanceIds.ShouldBeEmpty();
         jars[1].ShouldBe(300m);
     }
+
+    [Fact]
+    public void A_plan_started_after_its_bill_is_not_short_for_the_payments_before_it()
+    {
+        // A $2,000 transfer out on the 10th since Sep 2026, whose plan was re-proposed to start Dec 3.
+        var transfer = FinancialPattern.Create(new FinancialPatternOptions
+        {
+            FinanceId = 7201,
+            Source = "Transfer to Bill Pool",
+            Amount = -2000m,
+            DatePattern = MonthlyOn(10, new DateOnly(2026, 9, 10), new DateOnly(2027, 4, 18), activeFrom: new DateOnly(2026, 9, 3)),
+        });
+        var plan = EarMarkPattern.Create(
+            new EarMarkPatternOptions
+            {
+                FinanceId = transfer.FinanceId,
+                Amount = -2000m,
+                DatePattern = MonthlyOn(3, new DateOnly(2026, 12, 3), new DateOnly(2027, 4, 18)),
+            },
+            transfer);
+
+        var result = TransactionLogBookFactory.CreateForecast(Options(
+            50_000m, new DateOnly(2026, 12, 3), new DateOnly(2027, 4, 30), [transfer], [plan]));
+
+        var shortfall = result.GoalShortfalls.Single();
+        shortfall.AmountNeeded.ShouldBe(10_000m); // Dec 10 through Apr 10, not the Sep through Nov payments too
+        shortfall.ShortfallAmount.ShouldBe(0m);
+    }
 }

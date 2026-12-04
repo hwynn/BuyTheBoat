@@ -120,12 +120,6 @@ itself):
 
 Edge cases found while testing, left alone on purpose until there's time to choose a fix.
 
-- **A plan's shortfall counts payments from before the plan started.** `CalculateGoalShortfalls` compares
-  every payment over the bill's whole life with every contribution over its plans' lives. When a plan starts
-  after the bill, such as one re-proposed from the as-of date after an edit, the earlier payments look
-  unfunded even though they were paid before the as-of date. Seen on a $2,000 monthly transfer starting Sep 7
-  whose plan was re-proposed from Dec 1: needed $16,000, planned $10,000, so the day detail read
-  "Behind 6,000". Likely fix: count only payments from the plans' earliest start onward.
 - **The as-of day's set-aside counts toward the milestone but never reaches the jar.** A snapshot on the
   as-of date changes no balances (`ASSUMED-PAIRING(as-of-day-settled)`), but the milestone still adds that
   day's scheduled contribution. A plan contributing on the as-of date then reads "Behind" its full amount

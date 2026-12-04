@@ -140,11 +140,11 @@
                 <ContentControl x:Name="LeadingContentHost" Grid.Column="2" IsVisible="False"/>
             </Grid>
 
-            <!-- Skip specific dates (RFC 5545 EXDATE), hidden unless a host calls ShowExcludedDatesEditor (only the Earmark savings-plan editor, "the glut case," mechanism C).
+            <!-- Skip specific dates (RFC 5545 EXDATE), hidden unless a host calls ShowExcludedDatesEditor (the Earmark savings-plan editor, "the glut case," mechanism C, and the Transfer form, for skipping an upcoming transfer).
                  Picks from this schedule's real occurrences, so only a scheduled date can be skipped. -->
             <StackPanel x:Name="ExcludedDatesSection" Margin="0,0,0,10" IsVisible="False">
                 <TextBlock Text="Skip specific dates" FontWeight="Bold"/>
-                <TextBlock Text="Leave one of this schedule's own dates out — nothing gets generated for it, and whatever's already set aside stays right where it is."
+                <TextBlock x:Name="ExcludedDatesExplanationText" Text="Leave one of this schedule's own dates out — nothing gets generated for it, and whatever's already set aside stays right where it is."
                            FontStyle="Italic" Foreground="Gray" TextWrapping="Wrap" Margin="0,2,0,4"/>
                 <StackPanel Orientation="Horizontal" Margin="0,2,0,4">
                     <ComboBox x:Name="ExcludableOccurrenceComboBox" Width="170">

@@ -77,6 +77,15 @@ public partial class TransferFormPanel : UserControl
         UpdateSummary();
     }
 
+    /// <summary>[UI] Shows "Skip specific dates" in the schedule, offering only this transfer's dates from the as-of date on.</summary>
+    private void ShowSkipUpcomingTransfers() =>
+        RuleEditor.ShowExcludedDatesEditor(
+            AsOfDate(),
+            "Skip one of this transfer's upcoming dates. Nothing moves that day, nothing is set aside for it, and the next transfer stays the same amount.");
+
+    /// <summary>[CALC] The forecast's as-of date, or today when no forecast is wired up yet.</summary>
+    private DateOnly AsOfDate() => RequestForecast?.Invoke().AsOfDate ?? DateOnly.FromDateTime(DateTime.Today);
+
     /// <summary>[STEP] Blank form for a new transfer, with two different accounts and a plain monthly schedule so it's valid on open; Amount starts blank, so Save stays disabled until one is entered.</summary>
     public void LoadForNew()
     {
@@ -87,6 +96,7 @@ public partial class TransferFormPanel : UserControl
         KeepsGoingCheckBox.IsChecked = false;
         RuleEditor.LetSelfControlEndDate();
         KeepsGoingNote.IsVisible = false;
+        ShowSkipUpcomingTransfers();
         RuleEditor.LoadFrom(DefaultMonthlySchedule());
         ErrorText.Text = string.Empty;
         _suppressEvents = false;
@@ -113,6 +123,7 @@ public partial class TransferFormPanel : UserControl
         KeepsGoingCheckBox.IsChecked = false;
         RuleEditor.LetSelfControlEndDate();
         KeepsGoingNote.IsVisible = false;
+        ShowSkipUpcomingTransfers();
         RuleEditor.LoadFrom(RecurrenceRule.Create(new RecurrenceRuleOptions
         {
             Frequency = RecurrenceFrequency.Yearly,
@@ -142,7 +153,12 @@ public partial class TransferFormPanel : UserControl
         ToAccountComboBox.SelectedValue = transfer.ToAccountId;
         AmountTextBox.Text = transfer.Amount.ToString(CultureInfo.InvariantCulture);
         KeepsGoingCheckBox.IsChecked = autoRenew;
-        RuleEditor.LoadFrom(transfer.DatePattern);
+        ShowSkipUpcomingTransfers();
+
+        // Past skips aren't kept, since there's no history of what really happened; only skips from the as-of date on carry forward.
+        var asOf = AsOfDate();
+        RuleEditor.LoadFrom(transfer.DatePattern.WithExcludedDates(
+            transfer.DatePattern.ExcludedDates.Where(date => date >= asOf).ToList()));
         // Reconciles the "Ends" controls to the toggle: a keeps-going transfer's
         // end date is host-driven (horizon + a cycle), a plain one owns its own.
         ApplyKeepsGoingMode();

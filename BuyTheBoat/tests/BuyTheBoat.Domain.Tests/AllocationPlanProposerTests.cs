@@ -965,4 +965,52 @@ public class AllocationPlanProposerTests
                 }),
             },
             goal);
+
+    // A $2,000 transfer out on the 10th of each month, Dec 2026 to Mar 2027, with its Jan 10 date skipped.
+    private static FinancialPattern TransferWithJanuarySkipped() => FinancialPattern.Create(new FinancialPatternOptions
+    {
+        FinanceId = 4,
+        Source = "Transfer to Bill Pool",
+        Amount = -2000m,
+        DatePattern = RecurrenceRule.Create(new RecurrenceRuleOptions
+        {
+            Frequency = RecurrenceFrequency.Monthly,
+            ByMonthDay = [10],
+            DtStart = new DateOnly(2026, 12, 10),
+            Until = new DateOnly(2027, 3, 10),
+            ExcludedDates = [new DateOnly(2027, 1, 10)],
+        }),
+    });
+
+    [Fact]
+    public void A_skipped_transfer_date_also_skips_the_set_aside_that_would_have_paid_for_it()
+    {
+        var transfer = TransferWithJanuarySkipped();
+
+        var result = AllocationPlanProposer.Propose(transfer, [], new DateOnly(2026, 12, 1), spreadEvenlyWithNoIncome: false);
+
+        // Set-asides on the 1st; the Jan 1 one paid for the skipped Jan 10 transfer.
+        result.Plan.DatePattern.GetOccurrences().ShouldBe([new DateOnly(2026, 12, 1), new DateOnly(2027, 2, 1), new DateOnly(2027, 3, 1)]);
+    }
+
+    [Fact]
+    public void A_skipped_transfer_moves_nothing_and_the_next_one_is_its_usual_amount()
+    {
+        var transfer = TransferWithJanuarySkipped();
+        var proposal = AllocationPlanProposer.Propose(transfer, [], new DateOnly(2026, 12, 1), spreadEvenlyWithNoIncome: false);
+
+        var forecast = TransactionLogBookFactory.CreateForecast(new ForecastOptions
+        {
+            StartingBalance = 10_000m,
+            AsOfDate = new DateOnly(2026, 12, 1),
+            HorizonEndDate = new DateOnly(2027, 3, 31),
+            FinancialPatterns = [proposal.Outflow],
+            EarMarkPatterns = [proposal.Plan],
+        });
+
+        var page = forecast.PrimaryAccountPage;
+        page.BalanceRecord.ContainsKey(new DateOnly(2027, 1, 10)).ShouldBeFalse(); // nothing happens on the skipped date
+        page.BalanceRecord[new DateOnly(2027, 2, 10)].ExpectedTransactions.Single().ExpectedAmount.ShouldBe(-2000m); // not 4,000
+        page.BalanceRecord[new DateOnly(2027, 2, 10)].FundJars.Single(jar => jar.FinanceId == 4).ExpectedAmount.ShouldBe(0m); // nothing left over in the jar
+    }
 }
