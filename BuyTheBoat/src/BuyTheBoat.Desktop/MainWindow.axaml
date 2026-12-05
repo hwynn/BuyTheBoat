@@ -276,6 +276,18 @@
                         <Grid Grid.Row="1" ColumnDefinitions="2*,12,3*">
                             <DockPanel Grid.Column="0">
                                 <TextBlock DockPanel.Dock="Top" Text="WHAT HAPPENED TODAY" FontSize="10" Foreground="Gray" Margin="0,0,0,4"/>
+                                <!-- Why the calendar shows this day in red, one line per reason (MainWindow.DayFlagReasons); hidden on days that aren't red. -->
+                                <Border x:Name="DayFlagBox" DockPanel.Dock="Top" IsVisible="False" Background="{StaticResource RedBgBrush}"
+                                        CornerRadius="3" Padding="8,4" Margin="0,0,0,6" AutomationProperties.AutomationId="DayFlagBox">
+                                    <ItemsControl x:Name="DayFlagReasonsList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding StringFormat='⚠ {0}'}" FontSize="11" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource RedTextBrush}" TextWrapping="Wrap"/>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                     <ItemsControl x:Name="DayEventsList" AutomationProperties.AutomationId="DayEventsList">
                                         <ItemsControl.ItemTemplate>
@@ -286,7 +298,7 @@
                                                     <ItemsControl ItemsSource="{Binding Rows}">
                                                         <ItemsControl.ItemTemplate>
                                                             <DataTemplate>
-                                                                <Grid ColumnDefinitions="78,*,Auto" Margin="0,1" Classes.indented="{Binding Indented}" Classes="eventRow">
+                                                                <Grid ColumnDefinitions="78,*,Auto,Auto" Margin="0,1" Classes.indented="{Binding Indented}" Classes="eventRow">
                                                                     <Border Classes="chip"
                                                                             Classes.in="{Binding ChipKind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=In}"
                                                                             Classes.aside="{Binding ChipKind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Aside}"
@@ -299,6 +311,11 @@
                                                                     <TextBlock Grid.Column="2" Text="{Binding AmountText}" VerticalAlignment="Center"
                                                                                FontFamily="{StaticResource NumberFont}" FontSize="13"
                                                                                Classes.positive="{Binding IsPositive}" Classes.pull="{Binding IsPull}"/>
+                                                                    <!-- Part of why this day is flagged in the calendar (DayEventRow.CausedWarning). -->
+                                                                    <TextBlock Grid.Column="3" Text="⚠" VerticalAlignment="Center" Margin="6,0,0,0"
+                                                                               Foreground="{StaticResource RedTextBrush}" IsVisible="{Binding CausedWarning}"
+                                                                               ToolTip.Tip="Part of why this day is flagged"
+                                                                               AutomationProperties.Name="Part of why this day is flagged"/>
                                                                 </Grid>
                                                             </DataTemplate>
                                                         </ItemsControl.ItemTemplate>
@@ -336,6 +353,9 @@
                                                                            FontSize="11" FontFamily="{StaticResource NumberFont}" VerticalAlignment="Center" Margin="8,0,0,0"
                                                                            Classes.negative="{Binding Name.BalanceNegative}"
                                                                            AutomationProperties.AutomationId="AccountBalanceText"/>
+                                                                <TextBlock Text="{Binding Name.SplitText}" FontSize="11" Foreground="Gray"
+                                                                           FontFamily="{StaticResource NumberFont}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                                                           AutomationProperties.AutomationId="AccountSplitText"/>
                                                                 <TextBlock Text="{Binding Name.ShortText}" FontWeight="SemiBold" FontSize="11"
                                                                            VerticalAlignment="Center" Margin="10,0,0,0" Foreground="{StaticResource RedTextBrush}"
                                                                            IsVisible="{Binding Name.IsShort}"/>

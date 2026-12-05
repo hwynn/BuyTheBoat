@@ -313,6 +313,13 @@ public sealed class DayDetailContext
     // Finance ids whose manual withdrawal got floored on THIS day (only what
     // the jar held actually moved) — flagged in place.
     public IReadOnlySet<int> FlooredFinanceIds { get; init; } = new HashSet<int>();
+
+    // Finance ids whose set-aside on THIS day couldn't be covered in full, because the account didn't have the money (3.13.5.3.a2).
+    public IReadOnlySet<int> UncoveredFinanceIds { get; init; } = new HashSet<int>();
+
+    // The account is short at the end of THIS day and its free money fell today, so today's expenses helped make it short.
+    // False when the account was already this short before today: then nothing today caused it.
+    public bool WentShortToday { get; init; }
 }
 
 /// <summary>
@@ -554,7 +561,7 @@ internal static class DueDateText
 /// </remarks>
 public sealed record AccountGroupKey(
     int AccountId, string Name, decimal Balance, decimal Shortfall, bool CanCoverElsewhere = false, string? DonorName = null,
-    bool IsThin = false)
+    bool IsThin = false, decimal Free = 0m, decimal SetAside = 0m)
 {
     public bool IsShort => Shortfall > 0m;
 
@@ -562,6 +569,9 @@ public sealed record AccountGroupKey(
     // name — the header's own total, above the jar breakdown below it.
     public string BalanceText => Balance.ToString("N0");
     public bool BalanceNegative => Balance < 0m;
+
+    // How the balance splits on the day, shown after it on the fund jars side: "· 467 free · 1,533 set aside".
+    public string SplitText => $"· {Free:N0} free · {SetAside:N0} set aside";
 
     // Rung 2 only: a transfer can actually close the gap, so the lever appears.
     public bool ShowCoverButton => IsShort && CanCoverElsewhere;
@@ -591,7 +601,7 @@ public sealed record AccountGroupKey(
     {
         get
         {
-            var summary = $"{Name}, balance {BalanceText}";
+            var summary = $"{Name}, balance {BalanceText}, {Free:N0} free, {SetAside:N0} set aside";
             if (IsShort) summary += $", {ShortText}";
             if (IsThin) summary += ", funds running low";
             if (IsShort && RungText.Length > 0) summary += $". {RungText}";
@@ -615,6 +625,9 @@ public sealed class DayEventRow
     public required string AmountText { get; init; }
     public bool IsPositive { get; init; }
     public bool IsPull { get; init; }
+
+    // This event is part of why the day is flagged in the calendar; the row shows a ⚠.
+    public bool CausedWarning { get; init; }
 
     // Allocations render indented under the day's income ("how much
     // did I get, and where did it go?").
@@ -648,6 +661,7 @@ public sealed class DayEventRow
                 {
                     Event = label, Chip = mandatory ? "BILL" : "EXPENSE", ChipKind = "Out",
                     AmountText = transaction.ExpectedAmount.ToString("N2"),
+                    CausedWarning = context.WentShortToday,
                 });
             }
         }
@@ -664,6 +678,7 @@ public sealed class DayEventRow
                     AmountText = earmark.ExpectedAmount >= 0m
                         ? $"+{earmark.ExpectedAmount:N2}"
                         : earmark.ExpectedAmount.ToString("N2"),
+                    CausedWarning = earmark.FinanceId is { } manualId && context.FlooredFinanceIds.Contains(manualId),
                 });
             }
             else if (earmark.RepeatedEarmark || earmark.ExpectedAmount >= 0m)
@@ -672,6 +687,7 @@ public sealed class DayEventRow
                 {
                     Event = label, Chip = "SET ASIDE", ChipKind = "Aside",
                     AmountText = earmark.ExpectedAmount.ToString("N2"),
+                    CausedWarning = earmark.FinanceId is { } asideId && context.UncoveredFinanceIds.Contains(asideId),
                 });
             }
             else if (snapshot.IsDeallocationDay)
@@ -679,7 +695,7 @@ public sealed class DayEventRow
                 pulls.Add(new DayEventRow
                 {
                     Event = label, Chip = "PULLED", ChipKind = "Pull",
-                    AmountText = earmark.ExpectedAmount.ToString("N2"), IsPull = true,
+                    AmountText = earmark.ExpectedAmount.ToString("N2"), IsPull = true, CausedWarning = true,
                 });
             }
             else
@@ -700,7 +716,7 @@ public sealed class DayEventRow
                 .Select(row => new DayEventRow
                 {
                     Event = row.Event, Chip = row.Chip, ChipKind = row.ChipKind,
-                    AmountText = row.AmountText, Indented = true,
+                    AmountText = row.AmountText, CausedWarning = row.CausedWarning, Indented = true,
                 })
                 .ToList();
         }

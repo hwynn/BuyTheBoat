@@ -1155,7 +1155,12 @@ public partial class MainWindow : Window
             var cushionTarget = page.IdealSafetyCushion;
             var isThin = cushionTarget > 0m && accountFree >= 0m && accountFree < ThinnessMultiplier * cushionTarget;
 
-            var groupKey = new AccountGroupKey(account.AccountId, account.Name, accountBalance, shortfall, canCoverElsewhere, donorName, isThin);
+            var setAside = snapshot.FundJars.Sum(jar => jar.ExpectedAmount);
+            var groupKey = new AccountGroupKey(account.AccountId, account.Name, accountBalance, shortfall, canCoverElsewhere, donorName, isThin, accountFree, setAside);
+
+            // Short now, and less free than the day before: today's expenses helped make it short.
+            var freeDayBefore = AccountFreeOn(account, date.AddDays(-1), forecast.AsOfDate);
+            var wentShortToday = accountFree < 0m && accountFree < freeDayBefore;
 
             var context = new DayDetailContext
             {
@@ -1169,6 +1174,11 @@ public partial class MainWindow : Window
                     .Where(floored => floored.Date == date)
                     .Select(floored => floored.FinanceId)
                     .ToHashSet(),
+                UncoveredFinanceIds = forecast.UncoveredSetAsides
+                    .Where(uncovered => uncovered.Date == date)
+                    .Select(uncovered => uncovered.FinanceId)
+                    .ToHashSet(),
+                WentShortToday = wentShortToday,
             };
 
             // Events land only on an account's own event dates; jars carry forward, so every account shows its current jars on any selected day.
@@ -1201,9 +1211,69 @@ public partial class MainWindow : Window
             : string.Empty;
         FreeNudgeText.IsVisible = showFreeNudge;
 
+        var flagReasons = DayFlagReasons(forecast, scopedAccounts, date);
+        DayFlagReasonsList.ItemsSource = flagReasons;
+        DayFlagBox.IsVisible = flagReasons.Count > 0;
+
         AdjustFundsButton.IsEnabled = anyEarmarks;
         DayEventsList.ItemsSource = GroupByAccount(eventRows, row => row.Account!);
         JarDetailList.ItemsSource = GroupByAccount(jarRows, row => row.Account!);
+    }
+
+    /// <summary>
+    /// [CALC] One line for each reason the calendar shows this day in red, most serious first: short accounts, money pulled from jars, set-asides that couldn't be covered, then a too-big withdrawal.
+    /// Uses the same checks as BuildCalendarMonths, over the same accounts, so the day is never red without a line here.
+    /// </summary>
+    /// <param name="accounts">The accounts the calendar is showing.</param>
+    private static List<string> DayFlagReasons(ForecastResult forecast, IReadOnlyList<AccountForecast> accounts, DateOnly date)
+    {
+        var shortLines = new List<string>();
+        var pulledLines = new List<string>();
+        var setAsideLines = new List<string>();
+
+        foreach (var account in accounts)
+        {
+            var page = account.Page;
+            var free = AccountFreeOn(account, date, forecast.AsOfDate);
+            if (free < 0m)
+            {
+                // Walk back over the account's earlier days while it stays short, to find the day it went short.
+                var since = date;
+                foreach (var earlier in page.BalanceRecord.Keys.Where(day => day < date).OrderByDescending(day => day))
+                {
+                    if ((page.BalanceRecord[earlier].ExpectedFreeAmount ?? 0m) >= 0m)
+                    {
+                        break;
+                    }
+                    since = earlier;
+                }
+
+                var wentShortToday = free < AccountFreeOn(account, date.AddDays(-1), forecast.AsOfDate);
+                shortLines.Add(wentShortToday || since == date
+                    ? $"{account.Name} is short {-free:N0}"
+                    : $"{account.Name} is still short {-free:N0}, since {since:MMM d}");
+            }
+
+            if (date != forecast.AsOfDate && page.BalanceRecord.GetValueOrDefault(date)?.IsDeallocationDay == true)
+            {
+                pulledLines.Add($"Money pulled from jars in {account.Name} to cover a payment");
+            }
+
+            var accountFinanceIds = page.FinancePatterns.Select(pattern => pattern.FinanceId).ToHashSet();
+            if (forecast.UncoveredSetAsides.Any(uncovered => uncovered.Date == date && accountFinanceIds.Contains(uncovered.FinanceId)))
+            {
+                setAsideLines.Add($"Not enough in {account.Name} to set aside in full");
+            }
+        }
+
+        var lines = new List<string>([.. shortLines, .. pulledLines, .. setAsideLines]);
+        // Not scoped to the shown accounts, matching the calendar's own check.
+        if (forecast.FlooredManualEarmarks.Any(floored => floored.Date == date))
+        {
+            lines.Add("A withdrawal was bigger than its jar");
+        }
+
+        return lines;
     }
 
     /// <summary>One account's rows in a selected-day pane, under its header; Name is the account.</summary>
