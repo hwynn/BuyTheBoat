@@ -24,8 +24,11 @@ public partial class ChainSegmentPickerWindow : Window
         public string AmountText => $"{Math.Abs(Pattern.Amount):N2}{(Pattern.Amount < 0 ? " / occurrence" : "")}";
     }
 
-    /// <summary>The segment the user picked, or null if they cancelled.</summary>
+    /// <summary>The segment the user picked, or null if they cancelled or chose to delete all of them.</summary>
     public FinancialPattern? SelectedSegment { get; private set; }
+
+    /// <summary>True when the user pressed "Delete all segments".</summary>
+    public bool DeleteAll { get; private set; }
 
     /// <summary>Only for the XAML loader and previewer; the app uses the constructor that takes the segments.</summary>
     public ChainSegmentPickerWindow()
@@ -33,9 +36,18 @@ public partial class ChainSegmentPickerWindow : Window
         InitializeComponent();
     }
 
-    public ChainSegmentPickerWindow(IReadOnlyList<FinancialPattern> segments, DateOnly today)
+    /// <param name="forDelete">Opened from Delete: asks which segment to delete and also offers "Delete all segments".</param>
+    public ChainSegmentPickerWindow(IReadOnlyList<FinancialPattern> segments, DateOnly today, bool forDelete = false)
     {
         InitializeComponent();
+
+        if (forDelete)
+        {
+            Title = "Delete a Segment";
+            IntroText.Text = "This bill or paycheck has more than one segment in its history. Delete one segment, or all of them? The current segment is shown in bold.";
+            SelectButton.Content = "Delete this segment";
+            DeleteAllButton.IsVisible = true;
+        }
 
         var current = BreakOffFactory.FindTodaysSegment(segments[0], segments, today);
 
@@ -77,6 +89,13 @@ public partial class ChainSegmentPickerWindow : Window
         }
 
         SelectedSegment = row.Pattern;
+        Close(true);
+    }
+
+    /// <summary>[UI] Closes with every segment chosen for deletion.</summary>
+    private void OnDeleteAllClick(object? sender, RoutedEventArgs e)
+    {
+        DeleteAll = true;
         Close(true);
     }
 

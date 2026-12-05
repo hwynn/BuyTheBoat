@@ -1797,7 +1797,7 @@ public partial class MainWindow : Window
         SwitchToTab("Expense");
     }
 
-    /// <summary>[DELETES] Deletes the selected bill or paycheck (asking which segment for a chain), and its savings plan with it, after saying what will happen.</summary>
+    /// <summary>[DELETES] Deletes the selected bill or paycheck (asking which segment for a chain, or all of them), and its savings plans with it, after saying what will happen.</summary>
     private async void OnDeleteFinancialPatternClick(object? sender, RoutedEventArgs e)
     {
         // Yields so a screen reader's press isn't held until the segment picker it may open closes (see ShowDialogAndWait).
@@ -1809,28 +1809,36 @@ public partial class MainWindow : Window
             return;
         }
 
-        // A row standing for a break-off chain asks which segment to delete.
-        var segment = row.Segments.Count > 1 ? PickChainSegmentToEdit(row.Segments) : row.Pattern;
-        if (segment is null)
+        // A row standing for a break-off chain asks which segment to delete, or all of them.
+        IReadOnlyList<FinancialPattern> targets = [row.Pattern];
+        if (row.Segments.Count > 1)
         {
-            return;
+            var picker = new ChainSegmentPickerWindow(row.Segments, CurrentAsOfDate(), forDelete: true);
+            if (!picker.ShowDialogAndWait<bool>(this))
+            {
+                return;
+            }
+            targets = picker.DeleteAll ? row.Segments : [picker.SelectedSegment!];
         }
 
-        var label = segment.Description is { Length: > 0 } description ? description : segment.Source;
+        var first = targets[0];
+        var name = first.Description is { Length: > 0 } description ? description : first.Source;
+        var label = targets.Count > 1 ? $"all {targets.Count} segments of \"{name}\"" : $"\"{name}\"";
 
         // A savings plan whose goal no longer exists is invalid by 3.10.a3, not merely untidy, so deleting a pattern removes its linked plan too — we still say what is about to happen rather than doing it silently.
-        var hasSavingsPlan = _financialPatterns.HasLinkedEarMarkPattern(segment.FinanceId);
-        if (hasSavingsPlan)
+        var withPlans = targets.Where(target => _financialPatterns.HasLinkedEarMarkPattern(target.FinanceId)).ToList();
+        if (withPlans.Count > 0)
         {
             // Nothing is actually moved by this — a jar was never a real transfer of money (FundJar's own class doc), so once its plan is gone the amount simply reads as free again on the next forecast.
             // Naming it here says what "continue" actually does, rather than leaving the user to notice their free funds went up.
-            var freed = CurrentJarAmount(segment.FinanceId);
+            var freed = withPlans.Sum(target => CurrentJarAmount(target.FinanceId));
             var freedNote = freed > 0m
                 ? $" and free up {freed:N2} currently set aside"
                 : string.Empty;
+            var plansNote = withPlans.Count > 1 ? "their savings plans" : "its savings plan";
             var answer = await MessageBox.Show(
                 this,
-                $"Deleting \"{label}\" will also remove its savings plan{freedNote}.\n\nContinue?",
+                $"Deleting {label} will also remove {plansNote}{freedNote}.\n\nContinue?",
                 "Delete this and its savings plan?",
                 MessageBoxButton.OKCancel,
                 MessageBoxImage.Warning);
@@ -1839,17 +1847,23 @@ public partial class MainWindow : Window
                 return;
             }
         }
-        else if (!await ConfirmDelete(label))
+        else if (await MessageBox.Show(
+            this, $"Delete {label}? This can't be undone.", "Confirm delete",
+            MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
         {
             return;
         }
 
-        if (hasSavingsPlan)
+        foreach (var target in targets)
         {
-            _earMarkPatterns.Delete(segment.FinanceId);
-        }
+            // EarMarkPatternRepository.Delete also deletes the plan's manual earmarks; the plan goes before its bill or paycheck.
+            if (withPlans.Contains(target))
+            {
+                _earMarkPatterns.Delete(target.FinanceId);
+            }
 
-        _financialPatterns.Delete(segment.FinanceId);
+            _financialPatterns.Delete(target.FinanceId);
+        }
         RefreshGrids();
         RefreshExpenseFormContext();
         RefreshEarmarkFormContext();
