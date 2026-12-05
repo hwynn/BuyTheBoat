@@ -703,6 +703,7 @@ public partial class EarmarkFormPanel : UserControl
             || _forecast.GetTimeline(goal.FinanceId) is not { Count: > 0 } timeline)
         {
             AllocateTodayRegion.IsVisible = false;
+            MilestoneGapText.IsVisible = false;
             return;
         }
 
@@ -710,6 +711,11 @@ public partial class EarmarkFormPanel : UserControl
         var date = DateOnly.FromDateTime(selectedDate);
         var beforeForecast = date < _forecast.AsOfDate;
         var entry = beforeForecast ? timeline[0] : timeline.Last(candidate => candidate.Date <= date);
+
+        var gapText = EarmarkFormText.MilestoneGapText(
+            entry.Snapshot.FundJars.FirstOrDefault(jar => jar.FinanceId == goal.FinanceId), readsToday: beforeForecast);
+        MilestoneGapText.Text = gapText;
+        MilestoneGapText.IsVisible = gapText is not null;
         AllocateTodayHeader.Text = beforeForecast || date == DateOnly.FromDateTime(DateTime.Today)
             ? "What can I allocate today?"
             : $"What can I allocate on {date:MMM d, yyyy}?";

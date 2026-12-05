@@ -38,6 +38,25 @@ internal static class EarmarkFormText
         return string.Join(Environment.NewLine, lines);
     }
 
+    /// <summary>[CALC] The line under the one-off's "How much?" saying how far the goal's jar is short of or past its milestone; null when the jar has no milestone.</summary>
+    /// <param name="readsToday">True when the figures are today's because the picked day is before the forecast starts.</param>
+    internal static string? MilestoneGapText(FundJar? jar, bool readsToday)
+    {
+        if (jar?.MilestoneAmount is not { } milestone)
+        {
+            return null;
+        }
+
+        var when = readsToday ? "today" : "on this date";
+        var gap = jar.ExpectedAmount - milestone;
+        return gap switch
+        {
+            < 0m => $"Milestone short {-gap:N2} {when}",
+            > 0m => $"Milestone exceeded by {gap:N2} {when}",
+            _ => $"Milestone met exactly {when}",
+        };
+    }
+
     /// <summary>[CALC] The phrase for "We plan to set aside ...", like "a month" or "every 3 months"; "a month" avoids repeating the opening line's "every month".</summary>
     /// <param name="frequency">The plan's contribution frequency.</param>
     /// <param name="interval">The plan's contribution interval.</param>

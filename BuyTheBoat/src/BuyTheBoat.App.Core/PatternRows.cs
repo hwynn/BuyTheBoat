@@ -325,12 +325,36 @@ public sealed class DayDetailContext
 /// <summary>
 /// One jar in the selected-day pane, shown by its ExpenseKind: a bill shows the amount due and whether it can be paid in full now; a one-time goal shows its milestone and how far off it's due; the cushion shows its target.
 /// StatusKind sets the pill color in XAML: "FullyCovered" (strongest green), "OnTrack" (green), "Behind" (amber), or "Neutral".
+/// IsSelected changes after creation (clicking another jar un-highlights this one), so it raises PropertyChanged.
 /// </summary>
-public sealed class JarDetailRow
+public sealed class JarDetailRow : System.ComponentModel.INotifyPropertyChanged
 {
     // Which account this jar belongs to — the selected-day panes group by it so
     // each account's story stays together (grouped two-pane).
     public AccountGroupKey? Account { get; set; }
+
+    /// <summary>The goal or bill this jar holds money for; null for the safety cushion.</summary>
+    public int? FinanceId { get; set; }
+
+    private bool _isSelected;
+
+    /// <summary>The jar the user clicked, which "Adjust these funds" opens a one-off for.</summary>
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (value == _isSelected)
+            {
+                return;
+            }
+
+            _isSelected = value;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsSelected)));
+        }
+    }
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 
     public required string Jar { get; init; }
     public required string AmountText { get; init; }

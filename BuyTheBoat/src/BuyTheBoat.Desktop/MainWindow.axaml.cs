@@ -37,6 +37,9 @@ public partial class MainWindow : Window
     // Calendar selection is manual (day cells are Buttons):
     //   exactly one cell is selected at a time, tracked here and flagged on the row itself so the cell template's style classes re-render it — recycling-safe, cross-month.
     private DayCellRow? _selectedDayCell;
+
+    // The fund jar clicked in the selected-day pane, which "Adjust these funds" opens a one-off for; flagged on the row itself like the day cell.
+    private JarDetailRow? _selectedJarRow;
     private Dictionary<DateOnly, DayCellRow> _dayCellsByDate = [];
 
     // Which account the overview is scoped to; null = the household roll-up.
@@ -1109,14 +1112,12 @@ public partial class MainWindow : Window
 
         var eventRows = new List<DayEventRow>();
         var jarRows = new List<JarDetailRow>();
-        var anyEarmarks = false;
         var anyUserSetAside = false;
 
         foreach (var account in scopedAccounts)
         {
             var page = account.Page;
             var snapshot = page.BalanceRecord.GetValueOrDefault(date) ?? SnapshotAsOf(page, date);
-            anyEarmarks |= page.EarmarkPatterns.Count > 0;
 
             var earmarkedIds = page.EarmarkPatterns.Select(earmark => earmark.FinanceId).ToHashSet();
 
@@ -1200,6 +1201,7 @@ public partial class MainWindow : Window
                 }
                 var jarRow = JarDetailRow.From(jar, snapshot, context);
                 jarRow.Account = groupKey;
+                jarRow.FinanceId = jar.FinanceId;
                 jarRows.Add(jarRow);
             }
         }
@@ -1215,7 +1217,10 @@ public partial class MainWindow : Window
         DayFlagReasonsList.ItemsSource = flagReasons;
         DayFlagBox.IsVisible = flagReasons.Count > 0;
 
-        AdjustFundsButton.IsEnabled = anyEarmarks;
+        // Keeps the same goal's jar selected across days and forecast refreshes; a selected cushion is dropped, since every account has one.
+        _selectedJarRow = _selectedJarRow?.FinanceId is { } keptId ? jarRows.FirstOrDefault(row => row.FinanceId == keptId) : null;
+        _selectedJarRow?.IsSelected = true;
+        UpdateAdjustFundsButton();
         DayEventsList.ItemsSource = GroupByAccount(eventRows, row => row.Account!);
         JarDetailList.ItemsSource = GroupByAccount(jarRows, row => row.Account!);
     }
@@ -1315,9 +1320,37 @@ public partial class MainWindow : Window
     private static decimal AccountFreeOn(AccountForecast account, DateOnly date, DateOnly asOfDate) =>
         (date == asOfDate ? account.Page.InitialSnapshot : SnapshotAsOf(account.Page, date)).ExpectedFreeAmount ?? 0m;
 
-    /// <summary>[STEP] The selected day's "Adjust funds..." button: opens a one-off adjustment on that day in Allocations › Form.</summary>
+    /// <summary>[UI] Highlights the clicked fund jar in the selected-day pane, so "Adjust these funds" knows which goal to open.</summary>
+    private void OnJarRowPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Control { DataContext: JarDetailRow row })
+        {
+            return;
+        }
+
+        _selectedJarRow?.IsSelected = false;
+        _selectedJarRow = row;
+        row.IsSelected = true;
+        UpdateAdjustFundsButton();
+    }
+
+    /// <summary>[UI] Enables "Adjust these funds" only while the selected jar belongs to a goal with a savings plan, since one-offs live inside a plan.</summary>
+    private void UpdateAdjustFundsButton()
+    {
+        var hasPlan = _selectedJarRow?.FinanceId is { } financeId
+            && _lastForecast is { } forecast
+            && forecast.Accounts.Any(account => account.Page.EarmarkPatterns.Any(plan => plan.FinanceId == financeId));
+        AdjustFundsButton.IsEnabled = hasPlan;
+        ToolTip.SetTip(AdjustFundsButton, hasPlan
+            ? null
+            : _selectedJarRow is null
+                ? "Select a fund jar below to adjust it."
+                : "This jar has no savings plan to adjust: the safety cushion and automatically reserved bills can't take one-offs.");
+    }
+
+    /// <summary>[STEP] The selected day's "Adjust these funds" button: opens a one-off on the selected jar's goal and day in Allocations › Form.</summary>
     private async void OnAdjustFundsClick(object? sender, RoutedEventArgs e) =>
-        await ShowManualEarmarkForm(initialDate: _selectedDayCell?.Date, editTarget: null);
+        await ShowManualEarmarkForm(initialDate: _selectedDayCell?.Date, editTarget: null, preselectFinanceId: _selectedJarRow?.FinanceId);
 
     /// <summary>
     /// [STEP] The selected day's lever for a short account: opens the Transfer form tab already pointed at that account for what it is short.
@@ -2251,7 +2284,8 @@ public partial class MainWindow : Window
     /// </summary>
     /// <param name="initialDate">Day to pre-select, if any.</param>
     /// <param name="editTarget">The existing manual earmark being edited, or null to add a new one.</param>
-    private async Task ShowManualEarmarkForm(DateOnly? initialDate, ManualEarmark? editTarget)
+    /// <param name="preselectFinanceId">Goal to open a new one-off on, or null for the form's default goal.</param>
+    private async Task ShowManualEarmarkForm(DateOnly? initialDate, ManualEarmark? editTarget, int? preselectFinanceId = null)
     {
         if (_earMarkPatterns.GetAll().Count == 0)
         {
@@ -2263,7 +2297,7 @@ public partial class MainWindow : Window
         }
 
         RefreshEarmarkFormContext();
-        EarmarkForm.LoadOneOff(editTarget, initialDate);
+        EarmarkForm.LoadOneOff(editTarget, initialDate, preselectFinanceId);
         SwitchToTab("Earmark");
     }
 

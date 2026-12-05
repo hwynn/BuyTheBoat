@@ -67,4 +67,25 @@ public class AllocateTodayTextTests
         EarmarkFormText.AllocateTodayText(day, Goal(1, priority: 3), Priorities, sameDayOneOff: 75m)
             .ShouldEndWith("This goal already has a one-off of 75.00 on this day; saving adds to it.");
     }
+
+    /// <summary>[CALC] Builds a goal jar holding the given amount against the given milestone.</summary>
+    private static FundJar MilestoneJar(decimal amount, decimal? milestone) =>
+        new() { FinanceId = 1, CurrentAmount = null, ExpectedAmount = amount, MilestoneAmount = milestone };
+
+    [Theory]
+    [InlineData(310, 500, false, "Milestone short 190.00 on this date")]
+    [InlineData(900, 500, false, "Milestone exceeded by 400.00 on this date")]
+    [InlineData(500, 500, false, "Milestone met exactly on this date")]
+    [InlineData(310, 500, true, "Milestone short 190.00 today")]
+    public void The_milestone_gap_reads_short_or_exceeded(decimal amount, decimal milestone, bool readsToday, string expected)
+    {
+        EarmarkFormText.MilestoneGapText(MilestoneJar(amount, milestone), readsToday).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void A_jar_without_a_milestone_gets_no_gap_line()
+    {
+        EarmarkFormText.MilestoneGapText(MilestoneJar(310m, milestone: null), readsToday: false).ShouldBeNull();
+        EarmarkFormText.MilestoneGapText(null, readsToday: false).ShouldBeNull();
+    }
 }

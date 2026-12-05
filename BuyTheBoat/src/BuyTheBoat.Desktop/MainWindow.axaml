@@ -160,7 +160,12 @@
             <Setter Property="Foreground" Value="{StaticResource RedTextBrush}"/>
         </Style>
 
-        <!-- Fund jar rows: the status pill and progress bar take the status color. -->
+        <!-- Fund jar rows: the status pill and progress bar take the status color.
+             The transparent background lets a click anywhere on the row select it (OnJarRowPressed). -->
+        <Style Selector="Border.jarRow">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
         <Style Selector="Border.jarRow Border.statusPill">
             <Setter Property="Background" Value="{StaticResource NeutralBgBrush}"/>
             <Setter Property="TextElement.Foreground" Value="{StaticResource NeutralTextBrush}"/>
@@ -200,6 +205,10 @@
         <Style Selector="Border.jarRow.floored TextBlock.jarSubText">
             <Setter Property="Foreground" Value="{StaticResource WatchTextBrush}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <!-- The jar "Adjust these funds" will open; later rules win, so this tint covers a drained row's red (its name stays red). -->
+        <Style Selector="Border.jarRow.selected">
+            <Setter Property="Background" Value="{StaticResource SelectionBrush}"/>
         </Style>
     </Window.Styles>
 
@@ -247,7 +256,8 @@
                     <Grid DockPanel.Dock="Bottom" Height="205" Margin="0,10,0,0" RowDefinitions="Auto,*">
                         <DockPanel Margin="0,0,0,6">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="AdjustFundsButton" Content="Adjust funds..." Padding="10,2" Margin="0,0,16,0"
+                                <Button x:Name="AdjustFundsButton" Content="Adjust these funds" Padding="10,2" Margin="0,0,16,0"
+                                        ToolTip.ShowOnDisabled="True" ToolTip.Tip="Select a fund jar below to adjust it."
                                         VerticalAlignment="Stretch" VerticalContentAlignment="Center" IsEnabled="False" Click="OnAdjustFundsClick"
                                         AutomationProperties.AutomationId="AdjustFundsButton"/>
                                 <StackPanel>
@@ -378,7 +388,9 @@
                                                                         Classes.fullyCovered="{Binding StatusKind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=FullyCovered}"
                                                                         Classes.onTrack="{Binding StatusKind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=OnTrack}"
                                                                         Classes.behind="{Binding StatusKind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Behind}"
-                                                                        Classes.floored="{Binding Floored}">
+                                                                        Classes.floored="{Binding Floored}"
+                                                                        Classes.selected="{Binding IsSelected}"
+                                                                        PointerPressed="OnJarRowPressed">
                                                                     <StackPanel>
                                                                         <Grid ColumnDefinitions="*,Auto">
                                                                             <StackPanel Orientation="Horizontal">
